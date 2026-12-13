@@ -182,6 +182,13 @@ Revert the merge. Clients get the full shape again. No data changes.
   clippy and `cargo fmt --check` → clean.
 - 2: `cargo test --test mcp tools_list_within_byte_budget` → 3,671 bytes
   (budget 3,686, G5); `markdownlint-cli2 docs/reference.md` → 0 errors.
+- 3: G1 → `bench --json --baseline bench/baseline-2026-12-p620.json` on
+  p620: 72 results, 0 errors, 421 s; the 54 ten-hit searches have a median
+  of 2,864 bytes (max 3,178), against 10,637 with `--detail`.
+- 3: G2 → compact vs baseline, detail vs baseline, and compact vs detail:
+  72 of 72 ordered top-10 arrays identical in each comparison.
+- 3: G3(b) → `get` on every hit of the 72 compact searches: 601 of 601
+  succeed (597 by lines, 2 by page, 2 without a location).
 
 ## Review triage
 
