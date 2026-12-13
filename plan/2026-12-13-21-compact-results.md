@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 21
 spec: spec/2026-12-13-21-compact-results.md
 tiers:
