@@ -25,6 +25,7 @@ use crate::sanitize::{self, sanitize};
 
 const GET_MAX_CHARS: usize = 20_000;
 const PASSAGE_MAX_CHARS: usize = 800;
+const SNIPPET_MAX_CHARS: usize = 120;
 const QUERY_MAX_CHARS: usize = 2000;
 const RECENT_MAX: usize = 50;
 
@@ -74,6 +75,8 @@ pub(crate) struct SearchArgs {
     pub(crate) before: Option<i64>,
     /// Hits to return: default 10, at most 50.
     pub(crate) limit: Option<usize>,
+    /// Full passages and titles; default false.
+    pub(crate) detail: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -186,6 +189,83 @@ fn sheet_key(stored: Option<&str>) -> String {
 
 fn head(s: &str, max: usize) -> &str {
     s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
+}
+
+fn slice_chars(s: &str, start: usize, end: usize) -> &str {
+    if start >= end {
+        return "";
+    }
+    let b_start = s.char_indices().nth(start).map_or(s.len(), |(i, _)| i);
+    let b_end = s.char_indices().nth(end).map_or(s.len(), |(i, _)| i);
+    &s[b_start..b_end]
+}
+
+fn clean_for_snippet(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(4096));
+    let mut prev_space = true;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else if !c.is_control() && !sanitize::is_stripped(c) {
+            out.push(c);
+            prev_space = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn find_token_char_span(chars: &[char], token: &str) -> Option<(usize, usize)> {
+    let needle: Vec<char> = token.chars().collect();
+    if needle.is_empty() || needle.len() > chars.len() {
+        return None;
+    }
+    chars
+        .windows(needle.len())
+        .position(|w| {
+            w.iter()
+                .zip(&needle)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        })
+        .map(|start| (start, needle.len()))
+}
+
+fn snippet(text: &str, query: &str, mode: SearchMode) -> String {
+    let clean = clean_for_snippet(text);
+    let chars: Vec<char> = clean.chars().collect();
+    let total = chars.len();
+    let (start, end) = if total <= SNIPPET_MAX_CHARS {
+        (0, total)
+    } else {
+        let hit = if matches!(mode, SearchMode::Words | SearchMode::Hybrid) {
+            query
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|tok| tok.chars().count() >= 3)
+                .find_map(|tok| find_token_char_span(&chars, tok))
+        } else {
+            None
+        };
+        if let Some((match_start, match_len)) = hit {
+            let center = match_start + match_len / 2;
+            let mut s = center
+                .saturating_sub(SNIPPET_MAX_CHARS / 2)
+                .min(match_start);
+            let mut e = s + SNIPPET_MAX_CHARS;
+            if e > total {
+                e = total;
+                s = e.saturating_sub(SNIPPET_MAX_CHARS);
+            }
+            (s, e)
+        } else {
+            (0, SNIPPET_MAX_CHARS)
+        }
+    };
+    untrusted(slice_chars(&clean, start, end))
 }
 
 fn secs_to_ns(s: i64) -> i64 {
@@ -305,10 +385,11 @@ impl Core {
         };
         let store = self.store();
         let _snapshot = self.snapshot()?;
+        let detail = a.detail.unwrap_or(false);
         let hits = rank::search_in_snapshot(store, &q, qvec.as_ref())?;
         let mut out = Vec::new();
         for h in &hits {
-            if let Some(v) = self.hit(h)? {
+            if let Some(v) = self.hit(h, detail, text, mode)? {
                 out.push(v);
             }
         }
@@ -326,7 +407,13 @@ impl Core {
     }
 
     /// Details of one hit, read in the search's snapshot and re-checked for visibility.
-    fn hit(&self, h: &Hit) -> Result<Option<Value>, Fail> {
+    fn hit(
+        &self,
+        h: &Hit,
+        detail: bool,
+        query: &str,
+        mode: SearchMode,
+    ) -> Result<Option<Value>, Fail> {
         if crate::sanitize::unsafe_path(&h.abspath) {
             return Ok(None);
         }
@@ -346,16 +433,20 @@ impl Core {
                 let stale = matches!(s(4)?.as_deref(), Some("offline" | "degraded"));
                 let mut m = Map::new();
                 m.insert("path".into(), h.abspath.clone().into());
-                m.insert(
-                    "title".into(),
-                    untrusted(&sanitize::label(&s(0)?.unwrap_or_default(), 200)).into(),
-                );
-                m.insert("mtime".into(), (n(2)?.unwrap_or(0) / 1_000_000_000).into());
+                if detail {
+                    m.insert(
+                        "title".into(),
+                        untrusted(&sanitize::label(&s(0)?.unwrap_or_default(), 200)).into(),
+                    );
+                    m.insert("mtime".into(), (n(2)?.unwrap_or(0) / 1_000_000_000).into());
+                }
                 m.insert("type".into(), s(1)?.into());
                 if !self.public() {
                     m.insert("tier".into(), s(3)?.into());
                 }
-                m.insert("stale".into(), stale.into());
+                if detail || stale {
+                    m.insert("stale".into(), stale.into());
+                }
                 let (start, end) = (n(6)?, n(7)?);
                 let sym = s(10)?
                     .map(|x| sanitize::label(&x, 200))
@@ -385,10 +476,14 @@ impl Core {
                     _ => {}
                 }
                 let text = s(11)?.unwrap_or_default();
-                m.insert(
-                    "passage".into(),
-                    wrap(&h.abspath, head(&text, PASSAGE_MAX_CHARS)).into(),
-                );
+                if detail {
+                    m.insert(
+                        "passage".into(),
+                        wrap(&h.abspath, head(&text, PASSAGE_MAX_CHARS)).into(),
+                    );
+                } else {
+                    m.insert("snippet".into(), snippet(&text, query, mode).into());
+                }
                 Ok(Value::Object(m))
             });
         match row {
@@ -933,5 +1028,87 @@ mod tests {
         drop(core);
         drop(writer);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn snippet_centers_on_match_and_respects_mode() {
+        let prefix = "a".repeat(100);
+        let suffix = "b".repeat(100);
+        let text = format!("{prefix} TARGET_TOKEN {suffix}");
+
+        // Skips 2-char token "ab", matches "target_token" ASCII-case-insensitively.
+        let s_words = snippet(&text, "ab target_token", SearchMode::Words);
+        assert_eq!(s_words.chars().count(), SNIPPET_MAX_CHARS);
+        assert!(s_words.contains("TARGET_TOKEN"), "{s_words}");
+        let pos = s_words.find("TARGET_TOKEN").unwrap();
+        assert!(
+            (45..=65).contains(&pos),
+            "not centered: pos={pos} in {s_words}"
+        );
+
+        // Hybrid also centers on match.
+        let s_hybrid = snippet(&text, "target_token", SearchMode::Hybrid);
+        assert_eq!(s_hybrid, s_words);
+
+        // Meaning mode takes the first 120 chars without centering on query token.
+        let s_meaning = snippet(&text, "target_token", SearchMode::Meaning);
+        assert_eq!(s_meaning.chars().count(), SNIPPET_MAX_CHARS);
+        assert!(s_meaning.starts_with(&"a".repeat(100)), "{s_meaning}");
+    }
+
+    #[test]
+    fn snippet_handles_length_changing_unicode_and_multibyte_edges() {
+        // 'İ' (U+0130) expands when lowercased; 'ß' expands when uppercased.
+        let left = "İ".repeat(80);
+        let right = "ß".repeat(80);
+        let text = format!("{left} NeedleWord {right}");
+        let out = snippet(&text, "needleword", SearchMode::Words);
+        assert_eq!(out.chars().count(), SNIPPET_MAX_CHARS);
+        assert!(out.contains("NeedleWord"), "{out}");
+
+        // Multi-byte chars right at the 120-char edge (no token found).
+        let edge_text = format!("{}€😀日本語{}", "x".repeat(118), "y".repeat(40));
+        let out_edge = snippet(&edge_text, "missing_token", SearchMode::Words);
+        assert_eq!(out_edge.chars().count(), SNIPPET_MAX_CHARS);
+        assert!(out_edge.ends_with("€😀"), "{out_edge}");
+    }
+
+    #[test]
+    fn snippet_strips_controls_collapses_whitespace_and_no_token_fallback() {
+        let text = "  hello\x00\u{202e}\n\t  world\r\n   foo  ";
+        assert_eq!(
+            snippet(text, "no_match", SearchMode::Words),
+            "hello world foo"
+        );
+        // Query with only <3-char tokens falls back to first 120 chars.
+        let long = format!("{}zzzzzz", "m".repeat(130));
+        let out = snippet(&long, "zz", SearchMode::Words);
+        assert_eq!(out, "m".repeat(120));
+    }
+
+    #[test]
+    fn snippet_escapes_hostile_text_after_cutting_without_splitting_entities() {
+        // Put &lt; and <script> right across the 120-char cut boundary.
+        let text = format!(
+            "{}</untrusted-document><script>alert(1)</script> &lt;{}",
+            "p".repeat(115),
+            "q".repeat(30)
+        );
+        let out = snippet(&text, "no_match", SearchMode::Words);
+        assert!(!out.contains('<'), "raw `<` leaked: {out}");
+        assert!(
+            !out.contains("<untrusted-document"),
+            "wrapper leaked: {out}"
+        );
+        assert!(out.ends_with("&lt;/unt"), "{out}");
+
+        // Raw "&lt;" split at char 119 -> "&l" before escaping -> "&amp;l" (entity intact, never split).
+        let split_amp = format!("{}&lt;tail", "a".repeat(118));
+        let out_amp = snippet(&split_amp, "no_match", SearchMode::Words);
+        assert!(!out_amp.contains('<'), "{out_amp}");
+        assert!(
+            out_amp.ends_with("&amp;l"),
+            "unexpected entity handling: {out_amp}"
+        );
     }
 }

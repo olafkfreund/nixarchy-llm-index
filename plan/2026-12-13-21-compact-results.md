@@ -166,6 +166,16 @@ Revert the merge. Clients get the full shape again. No data changes.
   has no `preserve_order`, and turning it on would break the byte
   identity of `detail: true` (G3). Found by agy's plan review.
 
+## Evidence
+
+- 1: the golden from #20 (`golden_search_bytes`, raw strings from the
+  pre-#21 code) serves as step 1's red-first golden; its constants are
+  unchanged and pass with `detail: true` on all 3 calls (G3a).
+- 1 red: `cargo test --test mcp compact_search_default_shape` on HEAD
+  `src/` → exit 101, the default hit has `passage` and no `snippet`.
+- 1: `nix develop -c cargo test` → 245 passed, 0 failed, 1 ignored;
+  clippy and `cargo fmt --check` → clean.
+
 ## Review triage
 
 - **codex-plan r1:** 7 findings, all accepted:

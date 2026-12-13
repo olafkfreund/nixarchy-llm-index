@@ -241,6 +241,7 @@ fn make_args(query: &str, mode: ModeKind, is_path: bool) -> SearchArgs {
         after: None,
         before: None,
         limit: None,
+        detail: None,
     }
 }
 
