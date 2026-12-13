@@ -178,7 +178,7 @@ Revert the merge. Clients get the full shape again. No data changes.
   unchanged and pass with `detail: true` on all 3 calls (G3a).
 - 1 red: `cargo test --test mcp compact_search_default_shape` on HEAD
   `src/` → exit 101, the default hit has `passage` and no `snippet`.
-- 1: `nix develop -c cargo test` → 245 passed, 0 failed, 1 ignored;
+- 1: `nix develop -c cargo test` → 239 passed, 0 failed, 1 ignored;
   clippy and `cargo fmt --check` → clean.
 - 2: `cargo test --test mcp tools_list_within_byte_budget` → 3,671 bytes
   (budget 3,686, G5); `markdownlint-cli2 docs/reference.md` → 0 errors.
