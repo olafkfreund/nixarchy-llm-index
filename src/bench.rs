@@ -308,6 +308,11 @@ fn bench_one(
     }
 }
 
+/// First 16 hex digits of the path's BLAKE3 hash: stable across runs and builds.
+fn path_id(path: &str) -> String {
+    blake3::hash(path.as_bytes()).to_hex()[..16].to_string()
+}
+
 fn extract_top10(json_str: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(json_str) else {
         return Vec::new();
@@ -317,7 +322,8 @@ fn extract_top10(json_str: &str) -> Vec<String> {
         .map(|arr| {
             arr.iter()
                 .take(10)
-                .filter_map(|h| h["path"].as_str().map(String::from))
+                // Hashed so a committed baseline never publishes file names (owner decision, #20).
+                .filter_map(|h| h["path"].as_str().map(path_id))
                 .collect()
         })
         .unwrap_or_default()
@@ -657,6 +663,13 @@ text = "alpha.rs"
             assert!(r["bytes"].is_u64());
             assert!(r["hits"].is_u64());
             assert!(r["top10"].is_array());
+            for id in r["top10"].as_array().unwrap() {
+                let id = id.as_str().unwrap();
+                assert!(
+                    id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit()),
+                    "top10 must hold path hashes, not paths: {id}"
+                );
+            }
             assert!(r.get("error").is_some());
         }
 

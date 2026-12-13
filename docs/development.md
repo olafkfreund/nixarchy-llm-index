@@ -76,9 +76,12 @@ nix build .#checks.x86_64-linux.sandbox -L
 and latency against the targets. Method and results: [benchmark](benchmark.md).
 
 `llm-index bench [--queries FILE] [--repeat N] [--json] [--baseline FILE]`
-runs the query suite (`bench/queries.toml`, default 3 repeats) against the
-public index (`Core::open_public`, never opening `private.db` or writing the
-query log) and reports per-mode `p50`/`p95` ms and response bytes.
+runs the query suite (`bench/queries.toml`, built into the binary; default 3
+repeats) against the public index (`Core::open_public`, never opening
+`private.db` or writing the query log) and reports per-mode `p50`/`p95` ms
+and response bytes. Each result's `top10` holds the first 16 hex digits of
+each path's BLAKE3 hash, never the path, so a baseline can be committed.
+`--baseline` compares top-10 identity and distinct-path overlap.
 
 ## Agent usage
 
