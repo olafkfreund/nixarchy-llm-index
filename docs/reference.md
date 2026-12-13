@@ -21,7 +21,7 @@ pass `--config /etc/llm-index/<owner>.toml` every time.
 | `index --self-test` | Check the sandbox on this host and exit. |
 | `mcp --tier public\|private` | MCP server on stdio, read-only. `--tier` is required. |
 | `status [--json [--brief]]` | Print the owner's view of the index: every root, then sandbox and database sizes. |
-| `bench [--queries <file>] [--repeat <n>] [--json] [--baseline <file>]` | Measure per-mode `p50`/`p95` ms and response bytes over the public index; never opens `private.db`. |
+| `bench [--queries <file>] [--repeat <n>] [--json] [--baseline <file>] [--detail]` | Measure per-mode `p50`/`p95` ms and response bytes over the public index (`--detail`: full hits); never opens `private.db`. |
 | `usage [--days <n>] [--json]` | Summarize `query-log.jsonl`, `.1` and `.2` per `(tool, tier)`; never opens a database. |
 | `--version`, `--help` | Version and help. |
 

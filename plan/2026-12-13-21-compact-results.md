@@ -166,6 +166,11 @@ Revert the merge. Clients get the full shape again. No data changes.
   has no `preserve_order`, and turning it on would break the byte
   identity of `detail: true` (G3). Found by agy's plan review.
 
+- **Snippet window for a long token:** when the matched token is longer
+  than 120 characters, the window starts at the token instead of centring
+  inside it, so the reader sees where the identifier begins. Raised by the
+  Codex diff review; kept as the lead's decision.
+
 ## Evidence
 
 - 1: the golden from #20 (`golden_search_bytes`, raw strings from the
@@ -179,6 +184,11 @@ Revert the merge. Clients get the full shape again. No data changes.
   (budget 3,686, G5); `markdownlint-cli2 docs/reference.md` → 0 errors.
 
 ## Review triage
+
+- **codex-diff r1** (run `f0cc6aaa`): 5 findings. Fixed: `sheet` in the
+  agent snippet's `get` guidance; the tools/list test also requires the 4
+  tools; `--detail` in both docs. Kept as a deviation: the long-token
+  window. Closed by step 3: the p620 evidence.
 
 - **codex-plan r1:** 7 findings, all accepted:
   - exact ordered equality for G2;

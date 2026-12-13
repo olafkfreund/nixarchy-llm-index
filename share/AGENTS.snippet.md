@@ -15,8 +15,8 @@ Tools (all read-only):
   `after` / `before` are Unix seconds compared with the file's modification
   time; `limit` defaults to 10, at most 50. Words are whole tokens; use
   `"quotes"` for a phrase. Hits are short (path, location, a ~120-character
-  `snippet`); read a hit with `get` using its lines/page/rows, or pass
-  `detail: true` for full passages and titles.
+  `snippet`); read a hit with `get` using its lines, page, or rows and
+  `sheet`, or pass `detail: true` for full passages and titles.
 - `get(path, start?, end?, sheet?, offset?)`: read an indexed file by page (PDF),
   row (sheets) or line, up to 20,000 characters of file text per call; when
   `next` is set, pass its `start`, `sheet` and `offset` back to continue.

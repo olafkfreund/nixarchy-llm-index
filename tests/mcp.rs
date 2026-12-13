@@ -1757,6 +1757,7 @@ fn tools_list_within_byte_budget() {
     let fx = Fixture::new("tools-list-budget");
     let mut s = fx.session("public");
     let raw = s.raw("tools/list", json!({}));
+    assert_eq!(raw["result"]["tools"].as_array().map(Vec::len), Some(4), "{raw}");
     let bytes = raw.to_string().len();
     eprintln!("tools/list raw bytes: {bytes}");
     assert!(
