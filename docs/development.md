@@ -75,7 +75,7 @@ nix build .#checks.x86_64-linux.sandbox -L
 `bench/run.sh` builds a 10,000-file corpus and measures indexing time, memory
 and latency against the targets. Method and results: [benchmark](benchmark.md).
 
-`llm-index bench [--queries FILE] [--repeat N] [--json] [--baseline FILE]`
+`llm-index bench [--queries FILE] [--repeat N] [--json] [--baseline FILE] [--detail]`
 runs the query suite (`bench/queries.toml`, built into the binary; default 3
 repeats) against the public index (`Core::open_public`, never opening
 `private.db` or writing the query log) and reports per-mode `p50`/`p95` ms

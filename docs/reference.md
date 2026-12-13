@@ -21,7 +21,7 @@ pass `--config /etc/llm-index/<owner>.toml` every time.
 | `index --self-test` | Check the sandbox on this host and exit. |
 | `mcp --tier public\|private` | MCP server on stdio, read-only. `--tier` is required. |
 | `status [--json [--brief]]` | Print the owner's view of the index: every root, then sandbox and database sizes. |
-| `bench [--queries <file>] [--repeat <n>] [--json] [--baseline <file>]` | Measure per-mode `p50`/`p95` ms and response bytes over the public index; never opens `private.db`. |
+| `bench [--queries <file>] [--repeat <n>] [--json] [--baseline <file>] [--detail]` | Measure per-mode `p50`/`p95` ms and response bytes over the public index (`--detail`: full hits); never opens `private.db`. |
 | `usage [--days <n>] [--json]` | Summarize `query-log.jsonl`, `.1` and `.2` per `(tool, tier)`; never opens a database. |
 | `--version`, `--help` | Version and help. |
 
@@ -155,30 +155,45 @@ Find passages by words, by meaning, or both.
 | `after` | integer | none | Only files modified at or after this Unix time (seconds). |
 | `before` | integer | none | Only files modified at or before this Unix time (seconds). |
 | `limit` | integer | 10 | Clamped to 1 to 50. |
+| `detail` | boolean | `false` | Full passages, titles, `mtime` and `stale`. |
 
-Result:
+Result (compact default, keys in alphabetical order):
 
 ```json
-{ "hits": [ { "path": "/home/me/docs/a.md", "title": "…", "mtime": 1760000000,
-              "type": "markdown", "stale": false, "lines": [1, 12],
-              "heading": "…", "passage": "<untrusted-document path=\"…\">…</untrusted-document>" } ] }
+{ "hits": [ { "heading": "…", "lines": [1, 12], "path": "/home/me/docs/a.md",
+              "snippet": "…", "type": "markdown" } ] }
+```
+
+With `detail: true`:
+
+```json
+{ "hits": [ { "heading": "…", "lines": [1, 12], "mtime": 1760000000,
+              "passage": "<untrusted-document path=\"…\">…</untrusted-document>",
+              "path": "/home/me/docs/a.md", "stale": false, "title": "…",
+              "type": "markdown" } ] }
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `path` | Absolute path. Use it with `get`. |
-| `title` | Document title (escaped). |
-| `mtime` | Modification time, Unix seconds. |
 | `type` | File type. |
 | `tier` | `public` or `private`. Private server only. |
-| `stale` | `true` when the root is `offline` or `degraded`: the hit may be out of date. |
+| `stale` | Compact: emitted only when `true` (`offline` or `degraded` root). `detail: true`: always emitted. |
 | `lines` | `[first, last]` line numbers. Code and text sections. |
 | `symbol` | Function or type name (escaped). Code hits. |
 | `heading` | Section heading (escaped). Text and Markdown hits. |
 | `page` | Page number. PDF hits. |
 | `rows` | `[first, last]` row numbers. Spreadsheet hits. |
 | `sheet` | Sheet name (escaped). Spreadsheet hits. |
-| `passage` | Up to 800 characters of text, wrapped (see below). |
+| `snippet` | Compact default: ~120-character escaped excerpt (no wrapper). |
+| `title` | `detail: true` only: document title (escaped). |
+| `mtime` | `detail: true` only: modification time, Unix seconds. |
+| `passage` | `detail: true` only: up to 800 characters of text, wrapped. |
+
+`snippet` strips control characters, collapses whitespace runs to one space,
+and in `words`/`hybrid` mode centres a 120-character window on the first query
+token of 3 or more characters (otherwise the first 120 characters), then
+applies `&`/`<` escaping with no `<untrusted-document>` wrapper.
 
 Which of `lines`, `symbol`, `heading`, `page`, `rows`, `sheet` appear depends
 on the kind of passage. `title`, `symbol`, `heading` and `sheet` in `search`
@@ -276,8 +291,8 @@ obey.
   `<untrusted-document path="…">…</untrusted-document>`. In the text and the
   `path` attribute, `&` becomes `&amp;` and `<` becomes `&lt;` (and `"`
   becomes `&quot;` in the attribute), so the text cannot close the tag.
-- **Escaped only.** `title`, `symbol`, `heading` and `sheet` get the same
-  `&`/`<` escaping but no wrapper.
+- **Escaped only.** `snippet`, `title`, `symbol`, `heading` and `sheet` get the
+  same `&`/`<` escaping but no wrapper.
 - **Not escaped.** `path` fields are returned as stored. Paths with
   control or invisible characters are never indexed or returned (see
   above). Paths are file names: treat them as data too.

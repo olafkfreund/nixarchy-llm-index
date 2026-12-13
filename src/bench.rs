@@ -112,6 +112,7 @@ pub fn run(
     repeat: usize,
     json_out: bool,
     baseline_path: Option<&Path>,
+    detail: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut out = std::io::stdout().lock();
     let mut err = std::io::stderr().lock();
@@ -121,17 +122,20 @@ pub fn run(
         repeat,
         json_out,
         baseline_path,
+        detail,
         &mut out,
         &mut err,
     )
 }
 
+#[allow(clippy::too_many_arguments)] // internal: CLI flags plus two writers
 fn run_to_writers(
     config_path: &Path,
     queries_path: Option<&Path>,
     repeat: usize,
     json_out: bool,
     baseline_path: Option<&Path>,
+    detail: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Box<dyn Error>> {
@@ -170,7 +174,7 @@ fn run_to_writers(
         let is_path = q.group == "path";
         for mode in ModeKind::ALL {
             results.push(bench_one(
-                &mut core, &q.group, &q.text, mode, is_path, repeat,
+                &mut core, &q.group, &q.text, mode, is_path, repeat, detail,
             ));
         }
     }
@@ -231,7 +235,7 @@ fn emit_diagnostics(
     Ok(IndexCounts { files, chunks })
 }
 
-fn make_args(query: &str, mode: ModeKind, is_path: bool) -> SearchArgs {
+fn make_args(query: &str, mode: ModeKind, is_path: bool, detail: bool) -> SearchArgs {
     SearchArgs {
         query: query.to_string(),
         mode: Some(mode.to_arg()),
@@ -241,6 +245,7 @@ fn make_args(query: &str, mode: ModeKind, is_path: bool) -> SearchArgs {
         after: None,
         before: None,
         limit: None,
+        detail: detail.then_some(true),
     }
 }
 
@@ -251,16 +256,17 @@ fn bench_one(
     mode: ModeKind,
     is_path: bool,
     repeat: usize,
+    detail: bool,
 ) -> BenchResult {
     // 1 warm-up call (not timed).
-    let _ = core.search_json(make_args(query, mode, is_path));
+    let _ = core.search_json(make_args(query, mode, is_path, detail));
 
     let mut times = Vec::with_capacity(repeat);
     let mut last_ok: Option<(String, usize)> = None;
     let mut first_err: Option<String> = None;
 
     for _ in 0..repeat {
-        let args = make_args(query, mode, is_path);
+        let args = make_args(query, mode, is_path, detail);
         let t0 = Instant::now();
         let res = core.search_json(args);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -631,6 +637,7 @@ text = "alpha.rs"
             2,
             true,
             None,
+            false,
             &mut stdout,
             &mut stderr,
         )
@@ -696,6 +703,7 @@ text = "alpha.rs"
             2,
             true,
             Some(&baseline_path),
+            true, // detail run vs compact baseline: same ordered top-10 (#21 G2)
             &mut stdout2,
             &mut stderr2,
         )
