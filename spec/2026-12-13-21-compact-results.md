@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 21
 intent: intent/2026-12-13-21-compact-results.md
 ---
