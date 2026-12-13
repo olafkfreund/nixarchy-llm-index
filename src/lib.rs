@@ -1,6 +1,7 @@
 //! llm-index library root.
 
 pub mod auth;
+pub mod bench;
 pub mod chunk;
 pub mod config;
 pub mod db;
@@ -12,9 +13,11 @@ pub mod extract;
 pub mod index;
 pub mod mcp;
 pub mod proto;
+pub mod qlog;
 pub mod rank;
 pub mod sanitize;
 pub mod status;
+pub mod usage;
 pub mod worker;
 
 /// Store paths baked in at build time by `nix/package.nix`; "unset" outside Nix.

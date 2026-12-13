@@ -75,6 +75,29 @@ nix build .#checks.x86_64-linux.sandbox -L
 `bench/run.sh` builds a 10,000-file corpus and measures indexing time, memory
 and latency against the targets. Method and results: [benchmark](benchmark.md).
 
+`llm-index bench [--queries FILE] [--repeat N] [--json] [--baseline FILE]`
+runs the query suite (`bench/queries.toml`, built into the binary; default 3
+repeats) against the public index (`Core::open_public`, never opening
+`private.db` or writing the query log) and reports per-mode `p50`/`p95` ms
+and response bytes. Each result's `top10` holds the first 16 hex digits of
+each path's BLAKE3 hash, never the path, so a baseline can be committed.
+`--baseline` compares top-10 identity and distinct-path overlap.
+
+## Agent usage
+
+```sh
+python3 -I scripts/agent-usage.py [--days 30] [--json] [--claude-dir D] [--runs-dir D]
+```
+
+This script summarizes tool counts and byte sizes (never message text, tool
+inputs or paths) from Claude transcripts (recursively, including subagent
+transcripts) and `agent-mcp` run logs. `agy`'s generic `call_mcp_tool` is
+reported as `mcp_unknown`.
+
+```sh
+python3 -I scripts/test_agent_usage.py
+```
+
 ## Repository layout
 
 | Path | Contents |
@@ -84,6 +107,8 @@ and latency against the targets. Method and results: [benchmark](benchmark.md).
 | `src/worker/` | Sandboxed workers: scan, extract, watch, sandbox setup. |
 | `src/extract/` | Parsers per file type. |
 | `src/mcp.rs`, `src/rank.rs`, `src/status.rs` | MCP server, search, status. |
+| `src/bench.rs`, `src/qlog.rs`, `src/usage.rs` | Public-tier benchmark, query log, usage summary. |
+| `scripts/` | Agent usage report script (`agent-usage.py`) and tests. |
 | `src/auth.rs`, `src/deny.rs`, `src/sanitize.rs` | Visibility rules, denylist, text sanitizing. |
 | `src/db.rs`, `src/embed.rs`, `src/chunk.rs` | Schema, embedding, chunking. |
 | `nix/` | Package, shared module options (`config.nix`), the two modules, checks. |

@@ -1,0 +1,1430 @@
+{
+  "host": "p620",
+  "version": "0.1.0",
+  "index": {
+    "files": 42337,
+    "chunks": 241536
+  },
+  "results": [
+    {
+      "group": "identifier",
+      "query": "FS_IOC_GETFSUUID",
+      "mode": "words",
+      "ms": 1.917,
+      "bytes": 7669,
+      "hits": 7,
+      "top10": [
+        "9e8bc2a598896213",
+        "e6e72e1a6afd9342",
+        "42238b137ffc19a4",
+        "ae08d27a3d8b7926",
+        "c8f4882805741b31",
+        "ae08d27a3d8b7926",
+        "102eba1d754a53e4"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "FS_IOC_GETFSUUID",
+      "mode": "meaning",
+      "ms": 1640.213,
+      "bytes": 10465,
+      "hits": 10,
+      "top10": [
+        "e6e72e1a6afd9342",
+        "9e8bc2a598896213",
+        "26fdff777ad5836d",
+        "d478b77504f60757",
+        "a7dab3210edae9ce",
+        "5b5a2b61a985d5ae",
+        "2d3705cae98c5b37",
+        "aaca9a34e2ff73c2",
+        "38d532e52d144ea6",
+        "06c3c0f5ffae9df5"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "FS_IOC_GETFSUUID",
+      "mode": "hybrid",
+      "ms": 1661.934,
+      "bytes": 11081,
+      "hits": 10,
+      "top10": [
+        "9e8bc2a598896213",
+        "e6e72e1a6afd9342",
+        "c8f4882805741b31",
+        "42238b137ffc19a4",
+        "26fdff777ad5836d",
+        "ae08d27a3d8b7926",
+        "d478b77504f60757",
+        "a7dab3210edae9ce",
+        "ae08d27a3d8b7926",
+        "5b5a2b61a985d5ae"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "adopt_uuid",
+      "mode": "words",
+      "ms": 3.049,
+      "bytes": 10938,
+      "hits": 10,
+      "top10": [
+        "42238b137ffc19a4",
+        "e6e72e1a6afd9342",
+        "ae08d27a3d8b7926",
+        "9e8bc2a598896213",
+        "9e8bc2a598896213",
+        "22ad85a6849b1ce8",
+        "22ad85a6849b1ce8",
+        "9e8bc2a598896213",
+        "e6e72e1a6afd9342",
+        "c8f4882805741b31"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "adopt_uuid",
+      "mode": "meaning",
+      "ms": 1658.788,
+      "bytes": 11862,
+      "hits": 10,
+      "top10": [
+        "c968cbf234817618",
+        "51dd195d61b8a693",
+        "9e8bc2a598896213",
+        "dd306e236937ad8f",
+        "42238b137ffc19a4",
+        "6cbb87591278109b",
+        "e6e72e1a6afd9342",
+        "045d4a58bf4037d5",
+        "aa3a6cfecd81c541",
+        "ed1b39d5f9133795"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "adopt_uuid",
+      "mode": "hybrid",
+      "ms": 1649.593,
+      "bytes": 11562,
+      "hits": 10,
+      "top10": [
+        "42238b137ffc19a4",
+        "9e8bc2a598896213",
+        "e6e72e1a6afd9342",
+        "ae08d27a3d8b7926",
+        "c8f4882805741b31",
+        "e6e72e1a6afd9342",
+        "c968cbf234817618",
+        "e6e72e1a6afd9342",
+        "51dd195d61b8a693",
+        "9e8bc2a598896213"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "search_json",
+      "mode": "words",
+      "ms": 9.48,
+      "bytes": 11457,
+      "hits": 10,
+      "top10": [
+        "df2407d125b36123",
+        "d59cf3aaa5b2ffaf",
+        "d5d0c67af74f675b",
+        "0db97811fa56816a",
+        "df2407d125b36123",
+        "e8b733fd96a2c835",
+        "fc7ac0177822cf20",
+        "d5d0c67af74f675b",
+        "df2407d125b36123",
+        "d5d0c67af74f675b"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "search_json",
+      "mode": "meaning",
+      "ms": 1674.412,
+      "bytes": 12238,
+      "hits": 10,
+      "top10": [
+        "8c7a38d08ae8d0e4",
+        "75c4d4aa3e6fa33c",
+        "f5c79d33cd403082",
+        "b79d39d954be5579",
+        "31097e731c446ad5",
+        "27a8a0bc94964a5d",
+        "9994b4551a0da8e2",
+        "4bc27ba3cad0d94c",
+        "d11cbf852da314b0",
+        "1b9302a9550f1c0a"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "search_json",
+      "mode": "hybrid",
+      "ms": 1666.98,
+      "bytes": 12040,
+      "hits": 10,
+      "top10": [
+        "df2407d125b36123",
+        "df2407d125b36123",
+        "8c7a38d08ae8d0e4",
+        "d59cf3aaa5b2ffaf",
+        "75c4d4aa3e6fa33c",
+        "d5d0c67af74f675b",
+        "f5c79d33cd403082",
+        "0db97811fa56816a",
+        "b79d39d954be5579",
+        "df2407d125b36123"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "dot_i8",
+      "mode": "words",
+      "ms": 1.505,
+      "bytes": 9317,
+      "hits": 8,
+      "top10": [
+        "16df0a55882f6509",
+        "23d7740ba2247c78",
+        "23d7740ba2247c78",
+        "979be8c74c6f84b6",
+        "16df0a55882f6509",
+        "2c3e4d5796ed9da8",
+        "23d7740ba2247c78",
+        "16df0a55882f6509"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "dot_i8",
+      "mode": "meaning",
+      "ms": 1673.417,
+      "bytes": 7471,
+      "hits": 10,
+      "top10": [
+        "f994f294b8d38887",
+        "24e84c51cc17ca76",
+        "4e8c326c07553233",
+        "eaa76db1804980a3",
+        "6034041b925b8b95",
+        "24e84c51cc17ca76",
+        "4e8c326c07553233",
+        "3f2fd9cc88eb988e",
+        "182c1c89c67617ac",
+        "8a6853e7b582d38e"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "dot_i8",
+      "mode": "hybrid",
+      "ms": 1692.323,
+      "bytes": 9392,
+      "hits": 10,
+      "top10": [
+        "16df0a55882f6509",
+        "f994f294b8d38887",
+        "23d7740ba2247c78",
+        "24e84c51cc17ca76",
+        "23d7740ba2247c78",
+        "4e8c326c07553233",
+        "979be8c74c6f84b6",
+        "eaa76db1804980a3",
+        "16df0a55882f6509",
+        "6034041b925b8b95"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "skipped_dirs",
+      "mode": "words",
+      "ms": 2.12,
+      "bytes": 8356,
+      "hits": 7,
+      "top10": [
+        "18850c2673d912e0",
+        "6cbb87591278109b",
+        "6cbb87591278109b",
+        "42fbf3e88964e220",
+        "6cbb87591278109b",
+        "6cbb87591278109b",
+        "6cbb87591278109b"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "skipped_dirs",
+      "mode": "meaning",
+      "ms": 1672.031,
+      "bytes": 11251,
+      "hits": 10,
+      "top10": [
+        "398135f9717dd9c2",
+        "ba201b1e6f4082fe",
+        "9e06315a33a7b426",
+        "8d71844df5f65aef",
+        "f5c78adce47568a9",
+        "aab2ceedb8a204b0",
+        "6c5af7ff3285f219",
+        "ff64922df6b63059",
+        "6edd8f4469aabf78",
+        "d0095be2a9140d8a"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "skipped_dirs",
+      "mode": "hybrid",
+      "ms": 1660.079,
+      "bytes": 11762,
+      "hits": 10,
+      "top10": [
+        "18850c2673d912e0",
+        "398135f9717dd9c2",
+        "6cbb87591278109b",
+        "ba201b1e6f4082fe",
+        "6cbb87591278109b",
+        "9e06315a33a7b426",
+        "42fbf3e88964e220",
+        "8d71844df5f65aef",
+        "6cbb87591278109b",
+        "f5c78adce47568a9"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "linked_worktree",
+      "mode": "words",
+      "ms": 6.685,
+      "bytes": 10219,
+      "hits": 10,
+      "top10": [
+        "71da2581159d2393",
+        "186ef1850b5832ea",
+        "a8b60b8c82d21593",
+        "9e481111c257d0fe",
+        "6e476c4f0430b459",
+        "6e476c4f0430b459",
+        "484470756348ee57",
+        "02c6ddd677c73256",
+        "db7dab7642cc2e54",
+        "a4299ed5260f45a0"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "linked_worktree",
+      "mode": "meaning",
+      "ms": 1608.815,
+      "bytes": 11221,
+      "hits": 10,
+      "top10": [
+        "407b7c8c1e4758b0",
+        "05dd0512bb8418bd",
+        "21d742715027f23a",
+        "eaeddfdd36e40954",
+        "cfd97d46eb442718",
+        "e4de2bab19299744",
+        "fafb5401a5b9dc1e",
+        "e1086817362d5163",
+        "97b1dbb96a6dd5fe",
+        "a1b279ecba030332"
+      ],
+      "error": null
+    },
+    {
+      "group": "identifier",
+      "query": "linked_worktree",
+      "mode": "hybrid",
+      "ms": 1619.958,
+      "bytes": 10487,
+      "hits": 10,
+      "top10": [
+        "2c7f747f2fb3dbe3",
+        "b1088752ffa24adc",
+        "71da2581159d2393",
+        "407b7c8c1e4758b0",
+        "186ef1850b5832ea",
+        "05dd0512bb8418bd",
+        "a8b60b8c82d21593",
+        "21d742715027f23a",
+        "9e481111c257d0fe",
+        "eaeddfdd36e40954"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "agent bus guard hook",
+      "mode": "words",
+      "ms": 1160.17,
+      "bytes": 10394,
+      "hits": 10,
+      "top10": [
+        "122eeeefdf403070",
+        "eb32490a1ee9376f",
+        "6cba1d627cea7b4b",
+        "27594ba131227f6b",
+        "10e124c228824cc0",
+        "8f80a6dbcbb82903",
+        "8c3dc4541d079f85",
+        "f6fd5f642c25e3bd",
+        "0987b204adcbe6ff",
+        "ad4f4fe0f4cbe600"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "agent bus guard hook",
+      "mode": "meaning",
+      "ms": 1597.994,
+      "bytes": 9474,
+      "hits": 10,
+      "top10": [
+        "6cba1d627cea7b4b",
+        "5bfa0c2b962ecff1",
+        "27594ba131227f6b",
+        "6da4c39cbf5dcd0e",
+        "df2f24ef3b98a8b0",
+        "2e718fd1ce1cf568",
+        "4e75e7d37803d668",
+        "12dc5eddd12cf1c9",
+        "8ffd34ca35d51be8",
+        "4f90fe9d460df0b4"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "agent bus guard hook",
+      "mode": "hybrid",
+      "ms": 2786.231,
+      "bytes": 10221,
+      "hits": 10,
+      "top10": [
+        "6cba1d627cea7b4b",
+        "27594ba131227f6b",
+        "8f80a6dbcbb82903",
+        "10e124c228824cc0",
+        "df2f24ef3b98a8b0",
+        "2e718fd1ce1cf568",
+        "12dc5eddd12cf1c9",
+        "4f90fe9d460df0b4",
+        "122eeeefdf403070",
+        "5bfa0c2b962ecff1"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "untrusted document content",
+      "mode": "words",
+      "ms": 825.852,
+      "bytes": 10102,
+      "hits": 10,
+      "top10": [
+        "ad40bd43f292157c",
+        "287a4aeb45ea9962",
+        "ae08d27a3d8b7926",
+        "42238b137ffc19a4",
+        "37644135a99e53dd",
+        "42e669ae8aa79c60",
+        "27506a4df0219d2a",
+        "094a05c8b8605fa4",
+        "880bcbd4e909ad57",
+        "a419e93364e7058e"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "untrusted document content",
+      "mode": "meaning",
+      "ms": 1620.769,
+      "bytes": 10154,
+      "hits": 10,
+      "top10": [
+        "ad40bd43f292157c",
+        "ae08d27a3d8b7926",
+        "29edea90ebc1d5dc",
+        "28e7131c0f627dbb",
+        "e50fddb0ebffd8dc",
+        "74607e842d65b8d5",
+        "7fa71f8a888ffe51",
+        "9a650bbc693696e2",
+        "844ebf972c70351e",
+        "9b22f63f96a36b50"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "untrusted document content",
+      "mode": "hybrid",
+      "ms": 2536.702,
+      "bytes": 9705,
+      "hits": 10,
+      "top10": [
+        "ae08d27a3d8b7926",
+        "ad40bd43f292157c",
+        "ad40bd43f292157c",
+        "42238b137ffc19a4",
+        "7fa71f8a888ffe51",
+        "139c4fdd898ce0ba",
+        "9b22f63f96a36b50",
+        "094a05c8b8605fa4",
+        "e50fddb0ebffd8dc",
+        "29edea90ebc1d5dc"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "public tier",
+      "mode": "words",
+      "ms": 362.401,
+      "bytes": 11534,
+      "hits": 10,
+      "top10": [
+        "e988c72674853d03",
+        "6cf0f54282a7bd99",
+        "e988c72674853d03",
+        "dafbec04f622c116",
+        "00460615bf96ffd3",
+        "9315fc152aa937b0",
+        "e988c72674853d03",
+        "cec369748f58eb18",
+        "89058870e2d02438",
+        "1cf935eaa819a17b"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "public tier",
+      "mode": "meaning",
+      "ms": 1629.772,
+      "bytes": 10553,
+      "hits": 10,
+      "top10": [
+        "e36da4d9f14e9c7e",
+        "725eca2e33d1108c",
+        "1fb7a7272fb9aff3",
+        "93b93e7f1a8ceaea",
+        "35e4d67e156b3f3d",
+        "a5cd656147b61f48",
+        "a5cd656147b61f48",
+        "725eca2e33d1108c",
+        "e19b0f91569235a4",
+        "44ff7b788247529c"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "public tier",
+      "mode": "hybrid",
+      "ms": 2040.434,
+      "bytes": 10276,
+      "hits": 10,
+      "top10": [
+        "5288da40e701b8bd",
+        "1fb7a7272fb9aff3",
+        "725eca2e33d1108c",
+        "35e4d67e156b3f3d",
+        "160db5f3c81f38c6",
+        "44ff7b788247529c",
+        "e988c72674853d03",
+        "e36da4d9f14e9c7e",
+        "6cf0f54282a7bd99",
+        "725eca2e33d1108c"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "landlock available",
+      "mode": "words",
+      "ms": 308.537,
+      "bytes": 8657,
+      "hits": 10,
+      "top10": [
+        "ee18e97ec44e8106",
+        "ded5ef5d076af2b1",
+        "42238b137ffc19a4",
+        "ab4d8a791f686341",
+        "42238b137ffc19a4",
+        "b61981318306af33",
+        "06a819813915f989",
+        "5f801ca21e3375d5",
+        "c6043168683dfbe3",
+        "a3573cd7e2f99b36"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "landlock available",
+      "mode": "meaning",
+      "ms": 1606.849,
+      "bytes": 10107,
+      "hits": 10,
+      "top10": [
+        "ee18e97ec44e8106",
+        "c6043168683dfbe3",
+        "900dc0c9c403c5d9",
+        "16c83c746374afc1",
+        "900dc0c9c403c5d9",
+        "2246b4bd93b75bae",
+        "842cffe5f56226a2",
+        "70e7091ce5ae3e9c",
+        "55f31fef42359185",
+        "05aba08a0d2133d7"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "landlock available",
+      "mode": "hybrid",
+      "ms": 1912.833,
+      "bytes": 9003,
+      "hits": 10,
+      "top10": [
+        "ee18e97ec44e8106",
+        "c6043168683dfbe3",
+        "900dc0c9c403c5d9",
+        "70e7091ce5ae3e9c",
+        "900dc0c9c403c5d9",
+        "06a819813915f989",
+        "ed635869728539db",
+        "ded5ef5d076af2b1",
+        "42238b137ffc19a4",
+        "ab4d8a791f686341"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "skipped_symlinks",
+      "mode": "words",
+      "ms": 2.669,
+      "bytes": 11714,
+      "hits": 10,
+      "top10": [
+        "38a3ed3dd82b452d",
+        "3c5603e7bfd33c20",
+        "06a819813915f989",
+        "42238b137ffc19a4",
+        "effb0c9a38a5dbd4",
+        "42238b137ffc19a4",
+        "42238b137ffc19a4",
+        "06a819813915f989",
+        "d5d0c67af74f675b",
+        "06a819813915f989"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "skipped_symlinks",
+      "mode": "meaning",
+      "ms": 1577.946,
+      "bytes": 11998,
+      "hits": 10,
+      "top10": [
+        "4fbeab209172ce4f",
+        "2a871ae31695de95",
+        "0fd92bc30932f092",
+        "12bbee5c9d8a2e6d",
+        "df55f4ac7cbff56f",
+        "8df9990cd4edcdb4",
+        "98c041c76dedf7f9",
+        "33d1d22732069bca",
+        "19133794af0d4b4e",
+        "2823bf545f246aad"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "skipped_symlinks",
+      "mode": "hybrid",
+      "ms": 1635.731,
+      "bytes": 11934,
+      "hits": 10,
+      "top10": [
+        "38a3ed3dd82b452d",
+        "4fbeab209172ce4f",
+        "3c5603e7bfd33c20",
+        "2a871ae31695de95",
+        "06a819813915f989",
+        "0fd92bc30932f092",
+        "42238b137ffc19a4",
+        "12bbee5c9d8a2e6d",
+        "effb0c9a38a5dbd4",
+        "df55f4ac7cbff56f"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "whole path components",
+      "mode": "words",
+      "ms": 2035.199,
+      "bytes": 9989,
+      "hits": 10,
+      "top10": [
+        "d14144170282c044",
+        "6616fac2bb36e0ed",
+        "fedeff66e9fff177",
+        "1ef3bc89a57a93d2",
+        "1ec2ad92339e510d",
+        "ab673e8148a91ab5",
+        "4940fea9f703b364",
+        "eea25b7cfbfa9225",
+        "8bb789a00d12ab45",
+        "03985a63c7f5269c"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "whole path components",
+      "mode": "meaning",
+      "ms": 1606.723,
+      "bytes": 12001,
+      "hits": 10,
+      "top10": [
+        "eba4eaab59400faf",
+        "5f51cae00a19b330",
+        "98e0d91dd0661684",
+        "46992105077b5eac",
+        "899cbe3c6b05d1eb",
+        "b2e67e99e6d1c64d",
+        "746561844a7dcb75",
+        "106eb3b350712a3c",
+        "25ec704972cf19b2",
+        "fcb060104d8eb7bd"
+      ],
+      "error": null
+    },
+    {
+      "group": "phrase",
+      "query": "whole path components",
+      "mode": "hybrid",
+      "ms": 3584.352,
+      "bytes": 11408,
+      "hits": 10,
+      "top10": [
+        "d14144170282c044",
+        "eba4eaab59400faf",
+        "6616fac2bb36e0ed",
+        "5f51cae00a19b330",
+        "fedeff66e9fff177",
+        "98e0d91dd0661684",
+        "1ef3bc89a57a93d2",
+        "46992105077b5eac",
+        "1ec2ad92339e510d",
+        "899cbe3c6b05d1eb"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does the scanner skip linked git worktrees",
+      "mode": "words",
+      "ms": 5318.014,
+      "bytes": 8062,
+      "hits": 10,
+      "top10": [
+        "18850c2673d912e0",
+        "a810eea651bbf045",
+        "42fbf3e88964e220",
+        "42fbf3e88964e220",
+        "18850c2673d912e0",
+        "f09c56fcae3e93d4",
+        "a6e54ad19dfc0ef6",
+        "a810eea651bbf045",
+        "0f5041608c0a0460",
+        "f97272eb4f41945a"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does the scanner skip linked git worktrees",
+      "mode": "meaning",
+      "ms": 1560.72,
+      "bytes": 9829,
+      "hits": 10,
+      "top10": [
+        "a810eea651bbf045",
+        "18850c2673d912e0",
+        "42fbf3e88964e220",
+        "443d63b6eb198fb5",
+        "898e7685521cf29c",
+        "8a306fb13c4fdc52",
+        "80518753047c80e5",
+        "a810eea651bbf045",
+        "13b27c0c68b8e2f7",
+        "a1b279ecba030332"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does the scanner skip linked git worktrees",
+      "mode": "hybrid",
+      "ms": 6851.229,
+      "bytes": 9734,
+      "hits": 10,
+      "top10": [
+        "18850c2673d912e0",
+        "a810eea651bbf045",
+        "42fbf3e88964e220",
+        "f09c56fcae3e93d4",
+        "01d76c237965c4b8",
+        "42fbf3e88964e220",
+        "443d63b6eb198fb5",
+        "18850c2673d912e0",
+        "898e7685521cf29c",
+        "8a306fb13c4fdc52"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does public tier hide private roots",
+      "mode": "words",
+      "ms": 1658.997,
+      "bytes": 8566,
+      "hits": 10,
+      "top10": [
+        "ae08d27a3d8b7926",
+        "a9e1c778aecd4d67",
+        "00460615bf96ffd3",
+        "f71fd8043b5a6335",
+        "80e3620fe9726289",
+        "a46be167494605b2",
+        "06a819813915f989",
+        "f86edd2f9864a5c6",
+        "38a3ed3dd82b452d",
+        "3a3dc98f98220a1d"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does public tier hide private roots",
+      "mode": "meaning",
+      "ms": 1586.653,
+      "bytes": 11557,
+      "hits": 10,
+      "top10": [
+        "ae08d27a3d8b7926",
+        "80e3620fe9726289",
+        "f98d33a114450ee6",
+        "e988c72674853d03",
+        "96281b1af8a3bedf",
+        "00460615bf96ffd3",
+        "44ff7b788247529c",
+        "f93c0cfa004f1498",
+        "16df0a55882f6509",
+        "d48425b5101d4605"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does public tier hide private roots",
+      "mode": "hybrid",
+      "ms": 3231.345,
+      "bytes": 9767,
+      "hits": 10,
+      "top10": [
+        "ae08d27a3d8b7926",
+        "80e3620fe9726289",
+        "00460615bf96ffd3",
+        "e988c72674853d03",
+        "89058870e2d02438",
+        "a9e1c778aecd4d67",
+        "f98d33a114450ee6",
+        "f71fd8043b5a6335",
+        "96281b1af8a3bedf",
+        "a46be167494605b2"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are embeddings computed and searched",
+      "mode": "words",
+      "ms": 4645.969,
+      "bytes": 10928,
+      "hits": 10,
+      "top10": [
+        "48efe9ab0fecc586",
+        "0f6faf92dfe0232d",
+        "e18df0f217e85bb3",
+        "3cd265174dcb6cb5",
+        "ea949ad0d0e91ae6",
+        "041d719f35d8184c",
+        "be71ad2a77f853d3",
+        "f5a1db23a2076ca4",
+        "6b1e27e2cf3f78c0",
+        "df2407d125b36123"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are embeddings computed and searched",
+      "mode": "meaning",
+      "ms": 1627.571,
+      "bytes": 11843,
+      "hits": 10,
+      "top10": [
+        "829d595e9351755a",
+        "7a2ca7bd221a6833",
+        "3de06a5d616584cc",
+        "a43700c7428d09d6",
+        "c256ae3597bf490c",
+        "48efe9ab0fecc586",
+        "7a2ca7bd221a6833",
+        "f2de221c339c3dd5",
+        "0f6faf92dfe0232d",
+        "30b51f5566d19bf7"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are embeddings computed and searched",
+      "mode": "hybrid",
+      "ms": 6316.191,
+      "bytes": 12079,
+      "hits": 10,
+      "top10": [
+        "48efe9ab0fecc586",
+        "0f6faf92dfe0232d",
+        "829d595e9351755a",
+        "7a2ca7bd221a6833",
+        "e18df0f217e85bb3",
+        "3de06a5d616584cc",
+        "3cd265174dcb6cb5",
+        "a43700c7428d09d6",
+        "ea949ad0d0e91ae6",
+        "c256ae3597bf490c"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does landlock sandbox worker processes",
+      "mode": "words",
+      "ms": 1240.09,
+      "bytes": 10263,
+      "hits": 10,
+      "top10": [
+        "ae08d27a3d8b7926",
+        "3b69e361cf80341e",
+        "ed635869728539db",
+        "a16ba6fb5c242e57",
+        "9e8bc2a598896213",
+        "be2435b06e51cf20",
+        "ee18e97ec44e8106",
+        "0e0ec1393a353af3",
+        "4f126b76846f3727",
+        "48458c3674a7ae93"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does landlock sandbox worker processes",
+      "mode": "meaning",
+      "ms": 1523.209,
+      "bytes": 11065,
+      "hits": 10,
+      "top10": [
+        "ee18e97ec44e8106",
+        "c6043168683dfbe3",
+        "c6043168683dfbe3",
+        "5aad53db3c2ce9f1",
+        "984fd10b28d7085d",
+        "70e7091ce5ae3e9c",
+        "64a7f7d788d1466c",
+        "2b71c2fad61aef8c",
+        "c9d0602d8477e761",
+        "ae08d27a3d8b7926"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does landlock sandbox worker processes",
+      "mode": "hybrid",
+      "ms": 2948.902,
+      "bytes": 9200,
+      "hits": 10,
+      "top10": [
+        "ee18e97ec44e8106",
+        "ae08d27a3d8b7926",
+        "c6043168683dfbe3",
+        "3bdc31ea635778ea",
+        "ed635869728539db",
+        "9e8bc2a598896213",
+        "06a819813915f989",
+        "3b69e361cf80341e",
+        "c6043168683dfbe3",
+        "a16ba6fb5c242e57"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are spreadsheet cells extracted",
+      "mode": "words",
+      "ms": 2188.38,
+      "bytes": 9100,
+      "hits": 10,
+      "top10": [
+        "81344a32c6ff795e",
+        "46ee2ae2c7eda391",
+        "81344a32c6ff795e",
+        "f6a7be6954554adc",
+        "9751c54146d7c7d0",
+        "0ec760d1b3c4f13e",
+        "3a7cf195160f887e",
+        "862a776b5f682c72",
+        "23d7740ba2247c78",
+        "dc6f32b8ffc0eda2"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are spreadsheet cells extracted",
+      "mode": "meaning",
+      "ms": 1586.727,
+      "bytes": 12000,
+      "hits": 10,
+      "top10": [
+        "aa10791ad83129b6",
+        "438ffd4a65513c8d",
+        "81344a32c6ff795e",
+        "bd3fe231bb9691ab",
+        "b9d9ff8f995df82a",
+        "8a1afd9fd8311052",
+        "81344a32c6ff795e",
+        "44362690f1ef72d5",
+        "2915fff912263529",
+        "0cfef8c1a8039be1"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how are spreadsheet cells extracted",
+      "mode": "hybrid",
+      "ms": 3634.107,
+      "bytes": 10721,
+      "hits": 10,
+      "top10": [
+        "81344a32c6ff795e",
+        "81344a32c6ff795e",
+        "9751c54146d7c7d0",
+        "e405663f977e9aef",
+        "aa10791ad83129b6",
+        "46ee2ae2c7eda391",
+        "438ffd4a65513c8d",
+        "81344a32c6ff795e",
+        "f6a7be6954554adc",
+        "bd3fe231bb9691ab"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does mcp handle unknown arguments",
+      "mode": "words",
+      "ms": 2037.472,
+      "bytes": 10964,
+      "hits": 10,
+      "top10": [
+        "9fd684bd176dc705",
+        "c3f3fb8599b52ee8",
+        "ba77bf4a405d1d21",
+        "3aa9a199eabc8daa",
+        "91439793814c8c12",
+        "6e09a0e9ed646ffa",
+        "b9d9ff8f995df82a",
+        "911fbd8bbcb328dc",
+        "49b1d1bd559bb733",
+        "b4813e37bca1d5d5"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does mcp handle unknown arguments",
+      "mode": "meaning",
+      "ms": 1595.975,
+      "bytes": 9034,
+      "hits": 10,
+      "top10": [
+        "b26c6c9c86103cde",
+        "0f2806d157139908",
+        "7f5b613c52096092",
+        "c5b6cf8f29f269bd",
+        "d2a9fdf2e66752c0",
+        "06fdac951528d71e",
+        "06fdac951528d71e",
+        "8ddc0d31a6daedf8",
+        "a1af1e0c3c5d044b",
+        "ff1e296976b290a6"
+      ],
+      "error": null
+    },
+    {
+      "group": "question",
+      "query": "how does mcp handle unknown arguments",
+      "mode": "hybrid",
+      "ms": 3595.787,
+      "bytes": 10530,
+      "hits": 10,
+      "top10": [
+        "9fd684bd176dc705",
+        "b26c6c9c86103cde",
+        "c3f3fb8599b52ee8",
+        "0f2806d157139908",
+        "ba77bf4a405d1d21",
+        "7f5b613c52096092",
+        "3aa9a199eabc8daa",
+        "c5b6cf8f29f269bd",
+        "91439793814c8c12",
+        "d2a9fdf2e66752c0"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "llm-index.nix",
+      "mode": "words",
+      "ms": 2.209,
+      "bytes": 10941,
+      "hits": 10,
+      "top10": [
+        "03ece5ae865e7a51",
+        "1d800efcb545fe52",
+        "e27b243db771dd18",
+        "85886d60267edbc0",
+        "3f2b69bfa99da878",
+        "87e523547fd1ca7c",
+        "1238ef9df76cd606",
+        "7ae31073ff6bc33a",
+        "c81919239372114e",
+        "4042be6c62a037b3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "llm-index.nix",
+      "mode": "meaning",
+      "ms": 2.213,
+      "bytes": 10941,
+      "hits": 10,
+      "top10": [
+        "03ece5ae865e7a51",
+        "1d800efcb545fe52",
+        "e27b243db771dd18",
+        "85886d60267edbc0",
+        "3f2b69bfa99da878",
+        "87e523547fd1ca7c",
+        "1238ef9df76cd606",
+        "7ae31073ff6bc33a",
+        "c81919239372114e",
+        "4042be6c62a037b3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "llm-index.nix",
+      "mode": "hybrid",
+      "ms": 2.189,
+      "bytes": 10941,
+      "hits": 10,
+      "top10": [
+        "03ece5ae865e7a51",
+        "1d800efcb545fe52",
+        "e27b243db771dd18",
+        "85886d60267edbc0",
+        "3f2b69bfa99da878",
+        "87e523547fd1ca7c",
+        "1238ef9df76cd606",
+        "7ae31073ff6bc33a",
+        "c81919239372114e",
+        "4042be6c62a037b3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "hm-module.nix",
+      "mode": "words",
+      "ms": 1.531,
+      "bytes": 7982,
+      "hits": 7,
+      "top10": [
+        "5e1d24a8537fbcc5",
+        "d1671fe9a247af5e",
+        "36f95115121c17b7",
+        "428276b16f155dcf",
+        "94f5f8b3079e10b5",
+        "c81919239372114e",
+        "fbea73946e9efaa3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "hm-module.nix",
+      "mode": "meaning",
+      "ms": 1.555,
+      "bytes": 7982,
+      "hits": 7,
+      "top10": [
+        "5e1d24a8537fbcc5",
+        "d1671fe9a247af5e",
+        "36f95115121c17b7",
+        "428276b16f155dcf",
+        "94f5f8b3079e10b5",
+        "c81919239372114e",
+        "fbea73946e9efaa3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "hm-module.nix",
+      "mode": "hybrid",
+      "ms": 1.56,
+      "bytes": 7982,
+      "hits": 7,
+      "top10": [
+        "5e1d24a8537fbcc5",
+        "d1671fe9a247af5e",
+        "36f95115121c17b7",
+        "428276b16f155dcf",
+        "94f5f8b3079e10b5",
+        "c81919239372114e",
+        "fbea73946e9efaa3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/mcp.rs",
+      "mode": "words",
+      "ms": 1.025,
+      "bytes": 1131,
+      "hits": 1,
+      "top10": [
+        "24f92104feb803f2"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/mcp.rs",
+      "mode": "meaning",
+      "ms": 0.994,
+      "bytes": 1131,
+      "hits": 1,
+      "top10": [
+        "24f92104feb803f2"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/mcp.rs",
+      "mode": "hybrid",
+      "ms": 1.017,
+      "bytes": 1131,
+      "hits": 1,
+      "top10": [
+        "24f92104feb803f2"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/rank.rs",
+      "mode": "words",
+      "ms": 0.705,
+      "bytes": 1179,
+      "hits": 1,
+      "top10": [
+        "979be8c74c6f84b6"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/rank.rs",
+      "mode": "meaning",
+      "ms": 0.687,
+      "bytes": 1179,
+      "hits": 1,
+      "top10": [
+        "979be8c74c6f84b6"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/rank.rs",
+      "mode": "hybrid",
+      "ms": 0.687,
+      "bytes": 1179,
+      "hits": 1,
+      "top10": [
+        "979be8c74c6f84b6"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/worker/scan.rs",
+      "mode": "words",
+      "ms": 0.803,
+      "bytes": 1192,
+      "hits": 1,
+      "top10": [
+        "102eba1d754a53e4"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/worker/scan.rs",
+      "mode": "meaning",
+      "ms": 0.796,
+      "bytes": 1192,
+      "hits": 1,
+      "top10": [
+        "102eba1d754a53e4"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "src/worker/scan.rs",
+      "mode": "hybrid",
+      "ms": 0.79,
+      "bytes": 1192,
+      "hits": 1,
+      "top10": [
+        "102eba1d754a53e4"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "tests/mcp.rs",
+      "mode": "words",
+      "ms": 1.768,
+      "bytes": 3504,
+      "hits": 3,
+      "top10": [
+        "323d34d50098f156",
+        "d5d0c67af74f675b",
+        "926db254a43afdf3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "tests/mcp.rs",
+      "mode": "meaning",
+      "ms": 1.761,
+      "bytes": 3504,
+      "hits": 3,
+      "top10": [
+        "323d34d50098f156",
+        "d5d0c67af74f675b",
+        "926db254a43afdf3"
+      ],
+      "error": null
+    },
+    {
+      "group": "path",
+      "query": "tests/mcp.rs",
+      "mode": "hybrid",
+      "ms": 2.029,
+      "bytes": 3504,
+      "hits": 3,
+      "top10": [
+        "323d34d50098f156",
+        "d5d0c67af74f675b",
+        "926db254a43afdf3"
+      ],
+      "error": null
+    }
+  ],
+  "summary": {
+    "modes": {
+      "hybrid": {
+        "count": 24,
+        "errors": 0,
+        "p50_ms": 1666.98,
+        "p95_ms": 6316.191,
+        "median_bytes": 10276
+      },
+      "meaning": {
+        "count": 24,
+        "errors": 0,
+        "p50_ms": 1595.975,
+        "p95_ms": 1673.417,
+        "median_bytes": 10553
+      },
+      "words": {
+        "count": 24,
+        "errors": 0,
+        "p50_ms": 6.685,
+        "p95_ms": 4645.969,
+        "median_bytes": 9989
+      }
+    },
+    "total": 72,
+    "errors": 0
+  }
+}

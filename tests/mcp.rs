@@ -13,6 +13,7 @@ struct Fixture {
     cfg: PathBuf,
     writer: Store,
     embedder: Option<Embedder>,
+    mtime_ns: i64,
 }
 
 const CONFIG: &str = "[[root]]\nname = \"docs\"\npath = \"/home/x/docs\"\ntier = \"public\"\n\
@@ -28,6 +29,10 @@ fn now_ns() -> i64 {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::new_with_mtime(name, now_ns())
+    }
+
+    fn new_with_mtime(name: &str, mtime_ns: i64) -> Self {
         let dir = std::env::temp_dir().join(format!("llm-index-mcp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let state = dir.join("state");
@@ -56,6 +61,7 @@ impl Fixture {
             cfg,
             writer,
             embedder,
+            mtime_ns,
         };
         let (p, v) = (&fx.writer.public, fx.writer.private.as_ref().unwrap());
         p.execute("INSERT INTO roots(name, path, state, last_scan, queued, done, skipped_symlinks) VALUES('docs', '/home/x/docs', 'ok', 5, 0, 5, 2)", []).unwrap();
@@ -202,7 +208,7 @@ impl Fixture {
         }) {
             Ok(id) => id,
             Err(_) => {
-                c.execute("INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state) VALUES(?1, ?2, ?2, ?3, ?4, ?5, 'ok')", rusqlite::params![root, path, title, ty, now_ns()]).unwrap();
+                c.execute("INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state) VALUES(?1, ?2, ?2, ?3, ?4, ?5, 'ok')", rusqlite::params![root, path, title, ty, self.mtime_ns]).unwrap();
                 let id = c.last_insert_rowid();
                 c.execute(
                     "INSERT INTO files_fts(rowid, title, path) VALUES(?1, ?2, ?3)",
@@ -1280,4 +1286,235 @@ fn private_status_omits_legacy_unsafe_config_error_paths() {
         "{errs:?}"
     );
     assert!(!st.to_string().contains('\u{202e}'), "{st}");
+}
+
+#[test]
+fn golden_search_bytes() {
+    const EXPECTED_WORDS: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"}]}";
+    const EXPECTED_HYBRID: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"},{\"mtime\":1700000000,\"page\":2,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/report.pdf\\\">\\nCosts fell in the second quarter.\\n</untrusted-document>\",\"path\":\"/home/x/docs/report.pdf\",\"stale\":false,\"title\":\"Annual report\",\"type\":\"pdf\"},{\"lines\":[1,800],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/long.txt\\\">\\nline 0001 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0002 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0003 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0004 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0005 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0006 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0007 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0008 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0009 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0010 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0011 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0012 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0013 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0014 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0015 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0016 xxxxxxxxxxxxxxxxxxxxxxxxx\\n</untrusted-document>\",\"path\":\"/home/x/docs/long.txt\",\"stale\":false,\"title\":\"long.txt\",\"type\":\"text\"},{\"mtime\":1700000000,\"page\":1,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/report.pdf\\\">\\nRevenue grew in the first quarter.\\n</untrusted-document>\",\"path\":\"/home/x/docs/report.pdf\",\"stale\":false,\"title\":\"Annual report\",\"type\":\"pdf\"},{\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/sheet.xlsx\\\">\\nregion,total\\nnorth,10\\nsouth,20\\n</untrusted-document>\",\"path\":\"/home/x/docs/sheet.xlsx\",\"rows\":[1,3],\"sheet\":\"Q1\",\"stale\":false,\"title\":\"sheet.xlsx\",\"type\":\"xlsx\"},{\"lines\":[1,2],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/db.md\\\">\\nIndexing a database table speeds up queries.\\nUse B-trees.\\n</untrusted-document>\",\"path\":\"/home/x/docs/db.md\",\"stale\":false,\"title\":\"Databases\",\"type\":\"markdown\"}]}";
+    const EXPECTED_PATH: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"}]}";
+
+    let fx = Fixture::new_with_mtime("golden-search", 1_700_000_000_000_000_000);
+    let mut s = fx.session("public");
+
+    let (err_words, words) = s.call("search", json!({"query": "kittens", "mode": "words"}));
+    assert!(!err_words, "words: {words}");
+    assert_eq!(words, EXPECTED_WORDS);
+
+    // Without a model, hybrid falls back to words, so its golden only holds with one.
+    if llm_index::model_dir() != "unset" {
+        let (err_hybrid, hybrid) = s.call("search", json!({"query": "kittens", "mode": "hybrid"}));
+        assert!(!err_hybrid, "hybrid: {hybrid}");
+        assert_eq!(hybrid, EXPECTED_HYBRID);
+    }
+
+    let (err_path, path) = s.call("search", json!({"query": "cats", "field": "path"}));
+    assert!(!err_path, "path: {path}");
+    assert_eq!(path, EXPECTED_PATH);
+}
+
+#[test]
+fn query_log_privacy_and_schema() {
+    use std::collections::{BTreeSet, HashSet};
+    use std::os::unix::fs::PermissionsExt;
+
+    const SENTINEL_Q: &str = "SENTINEL_QUERY_98765";
+    const SENTINEL_F: &str = "SENTINEL_FOLDER_54321";
+    const SENTINEL_P: &str = "SENTINEL_PATH_11223";
+
+    let fx = Fixture::new("qlog-privacy");
+    let state_dir = fx.cfg.parent().unwrap().join("state");
+
+    // Exercise all four tools on both tiers, with sentinels in query, folder and path,
+    // plus an `arg` error on both tiers.
+    for tier in ["public", "private"] {
+        let mut s = fx.session(tier);
+        let _ = s.ok(
+            "search",
+            json!({"query": format!("kittens {SENTINEL_Q}"), "mode": "words"}),
+        );
+        let _ = s.ok(
+            "search",
+            json!({"query": SENTINEL_Q, "mode": "hybrid", "folder": format!("/home/x/docs/{SENTINEL_F}")}),
+        );
+        let _ = s.ok("get", json!({"path": "/home/x/docs/cats.md"}));
+        let _ = s.ok("recent", json!({"days": 1}));
+        let _ = s.ok("status", json!({}));
+
+        // Arg errors containing sentinels
+        let (err, _) = s.call(
+            "search",
+            json!({"query": SENTINEL_Q, "folder": format!("relative/{SENTINEL_F}")}),
+        );
+        assert!(err);
+        let (err, _) = s.call(
+            "get",
+            json!({"path": format!("/home/x/docs/{SENTINEL_P}.md")}),
+        );
+        assert!(err);
+    }
+
+    // Trigger a `config` error while state_dir is known (missing validation hash).
+    let fx_cfg = Fixture::new("qlog-err-config");
+    let state_cfg = fx_cfg.cfg.parent().unwrap().join("state");
+    fx_cfg
+        .writer
+        .public
+        .execute("DELETE FROM validated", [])
+        .unwrap();
+    {
+        let mut s = fx_cfg.session("public");
+        let (err, _) = s.call("status", json!({}));
+        assert!(err);
+    }
+
+    // Trigger an `internal` error while state_dir is known (dropped FTS table).
+    let fx_int = Fixture::new("qlog-err-internal");
+    let state_int = fx_int.cfg.parent().unwrap().join("state");
+    fx_int
+        .writer
+        .public
+        .execute("DROP TABLE chunks_fts", [])
+        .unwrap();
+    {
+        let mut s = fx_int.session("public");
+        let (err, _) = s.call("search", json!({"query": SENTINEL_Q, "mode": "words"}));
+        assert!(err);
+    }
+
+    let mut seen_tool_tier = HashSet::new();
+    let mut seen_errs = HashSet::new();
+
+    for dir in [&state_dir, &state_cfg, &state_int] {
+        let log_path = dir.join("query-log.jsonl");
+        let meta = std::fs::metadata(&log_path)
+            .unwrap_or_else(|e| panic!("expected query log at {}: {e}", log_path.display()));
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        assert!(
+            !content.is_empty(),
+            "query log at {} is empty",
+            log_path.display()
+        );
+        for line in content.lines() {
+            for forbidden in [
+                SENTINEL_Q,
+                SENTINEL_F,
+                SENTINEL_P,
+                "/home/x/docs",
+                "Kittens",
+                "domestic cats",
+            ] {
+                assert!(
+                    !line.contains(forbidden),
+                    "sentinel/content {forbidden:?} leaked into log line: {line}"
+                );
+            }
+
+            let v: Value = serde_json::from_str(line).unwrap();
+            let obj = v.as_object().unwrap();
+            let keys: BTreeSet<&str> = obj.keys().map(String::as_str).collect();
+
+            let tool = obj["tool"].as_str().unwrap();
+            assert!(
+                matches!(tool, "search" | "get" | "recent" | "status"),
+                "bad tool: {tool}"
+            );
+            let tier = obj["tier"].as_str().unwrap();
+            assert!(matches!(tier, "public" | "private"), "bad tier: {tier}");
+            assert!(obj["t"].as_u64().is_some());
+            assert!(obj["ms"].as_u64().is_some());
+            assert!(obj["bytes"].as_u64().is_some());
+
+            let err_val = &obj["err"];
+            let is_err = if err_val.is_null() {
+                seen_errs.insert("null".to_string());
+                false
+            } else {
+                let ek = err_val.as_str().unwrap();
+                assert!(
+                    matches!(ek, "arg" | "config" | "internal"),
+                    "bad err kind: {ek}"
+                );
+                seen_errs.insert(ek.to_string());
+                true
+            };
+
+            let mut expected: BTreeSet<&str> = ["t", "tool", "tier", "ms", "bytes", "err"]
+                .into_iter()
+                .collect();
+            if tool == "search" {
+                expected.insert("mode");
+                let mode = obj["mode"].as_str().unwrap();
+                assert!(
+                    matches!(mode, "words" | "meaning" | "hybrid"),
+                    "bad mode: {mode}"
+                );
+            }
+            if !is_err && matches!(tool, "search" | "recent") {
+                expected.insert("hits");
+                assert!(obj["hits"].as_u64().is_some());
+            }
+            assert_eq!(keys, expected, "unexpected key set in line: {line}");
+            seen_tool_tier.insert((tool.to_string(), tier.to_string()));
+        }
+    }
+
+    for tier in ["public", "private"] {
+        for tool in ["search", "get", "recent", "status"] {
+            assert!(
+                seen_tool_tier.contains(&(tool.to_string(), tier.to_string())),
+                "missing ({tool}, {tier}) in {seen_tool_tier:?}"
+            );
+        }
+    }
+    for ek in ["null", "arg", "config", "internal"] {
+        assert!(
+            seen_errs.contains(ek),
+            "missing err kind {ek} in {seen_errs:?}"
+        );
+    }
+}
+
+#[test]
+fn query_log_failure_leaves_response_byte_identical() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx_ok = Fixture::new_with_mtime("qlog-rw", 1_700_000_000_000_000_000);
+    let fx_ro = Fixture::new_with_mtime("qlog-ro", 1_700_000_000_000_000_000);
+    let ro_state = fx_ro.cfg.parent().unwrap().join("state");
+
+    struct RestorePerm(PathBuf);
+    impl Drop for RestorePerm {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    std::fs::set_permissions(&ro_state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _guard = RestorePerm(ro_state.clone());
+
+    let mut s_ok = fx_ok.session("public");
+    let mut s_ro = fx_ro.session("public");
+
+    for (tool, args) in [
+        ("search", json!({"query": "kittens", "mode": "words"})),
+        ("get", json!({"path": "/home/x/docs/cats.md"})),
+        ("recent", json!({"days": 1})),
+        ("status", json!({})),
+        ("search", json!({"query": "kittens", "folder": "relative"})),
+    ] {
+        let r_ok = s_ok.call(tool, args.clone());
+        let r_ro = s_ro.call(tool, args);
+        assert_eq!(
+            r_ro, r_ok,
+            "mismatch for {tool} when state dir is read-only"
+        );
+    }
+
+    assert!(
+        !ro_state.join("query-log.jsonl").exists(),
+        "log file should not exist in read-only state dir"
+    );
 }

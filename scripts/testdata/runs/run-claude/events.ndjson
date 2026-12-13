@@ -1,0 +1,3 @@
+{"type":"tool_call","name":"Bash","id":"c1","t":1,"args":"SENTINEL_SECRET_TEXT_999"}
+{"type":"tool_call","name":"mcp__llm-index__search","id":"c2","t":2,"args":"SENTINEL_SECRET_TEXT_999"}
+{"type":"tool_call","name":"Read /SENTINEL_SECRET_TEXT_999","id":"x9","t":1797000000000}

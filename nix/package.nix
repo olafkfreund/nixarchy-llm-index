@@ -42,6 +42,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       ../share
       ../tests/fixtures/sheets # include_bytes! in src/extract/sheet.rs tests
       ../plugin/tests/fixtures # status --json golden files, src/status.rs tests
+      ../bench/queries.toml # include_str! default query set in src/bench.rs
     ];
   };
   cargoLock.lockFile = ../Cargo.lock;

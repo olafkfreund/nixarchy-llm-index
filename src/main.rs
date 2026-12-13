@@ -58,6 +58,25 @@ enum Command {
         #[arg(long, requires = "json")]
         brief: bool,
     },
+    /// Benchmark search latency and ranking stability (public tier)
+    Bench {
+        /// Query file; defaults to the built-in bench/queries.toml.
+        #[arg(long)]
+        queries: Option<PathBuf>,
+        #[arg(long, default_value_t = 3)]
+        repeat: usize,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+    },
+    /// Summarize MCP query log usage
+    Usage {
+        #[arg(long, default_value_t = 30)]
+        days: u64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Recall evaluation on an indexed fixture (test-only)
     #[cfg(feature = "eval")]
     #[command(hide = true)]
@@ -143,6 +162,19 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Mcp { tier } => llm_index::mcp::run(&config, matches!(tier, Tier::Public)),
         Command::Status { json, brief } => llm_index::status::run(&config, json, brief),
+        Command::Bench {
+            queries,
+            repeat,
+            json,
+            baseline,
+        } => llm_index::bench::run(
+            &config,
+            queries.as_deref(),
+            repeat,
+            json,
+            baseline.as_deref(),
+        ),
+        Command::Usage { days, json } => llm_index::usage::run(&config, days, json),
         _ => unreachable!(),
     };
     match result {

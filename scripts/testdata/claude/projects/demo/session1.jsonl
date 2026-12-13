@@ -1,0 +1,12 @@
+{"type":"api-request","timestamp":"2026-12-13T12:00:00Z","note":"SENTINEL_SECRET_TEXT_999"}
+{"type":"assistant","timestamp":"2026-12-13T12:00:01Z","message":{"content":[{"type":"tool_use","id":"u1","name":"Grep","input":{"pattern":"SENTINEL_SECRET_TEXT_999"}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"SENTINEL_SECRET_TEXT_999"}]}}
+{"type":"assistant","timestamp":"2026-12-13T12:00:03Z","message":{"content":[{"type":"tool_use","id":"u2","name":"Read","input":{"file_path":"/tmp/SENTINEL_SECRET_TEXT_999"}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"u2","content":[{"type":"text","text":"hello SENTINEL_SECRET_TEXT_999"}]}]}}
+{"type":"assistant","timestamp":"2026-12-13T12:00:05Z","message":{"content":[{"type":"tool_use","id":"u3","name":"Bash","input":{"command":"echo SENTINEL_SECRET_TEXT_999"}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"u3","content":"ok"}]}}
+{"type":"assistant","timestamp":"2026-12-13T12:00:07Z","message":{"content":[{"type":"tool_use","id":"u4","name":"mcp__llm-index__search","input":{"query":"SENTINEL_SECRET_TEXT_999"}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:08Z","message":{"content":[{"type":"tool_result","tool_use_id":"u4","content":"hit1"}]}}
+{malformed json line
+{"type":"assistant","timestamp":"2026-12-13T12:00:09Z","message":{"content":[{"type":"tool_use","id":"u9","name":"Bash","input":{}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:10Z","message":{"content":[{"type":"tool_result","tool_use_id":"u9","content":"\ud800"}]}}
