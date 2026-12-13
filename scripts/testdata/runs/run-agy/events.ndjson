@@ -1,0 +1,3 @@
+{"type":"tool_call","name":"read_file","id":"a1","t":1,"args":"SENTINEL_SECRET_TEXT_999"}
+{"type":"tool_call","name":"run_command","id":"a2","t":2}
+{"type":"tool_call","name":"call_mcp_tool","id":"a3","t":3}

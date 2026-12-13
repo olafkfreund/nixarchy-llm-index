@@ -1,0 +1,2 @@
+{"type":"assistant","timestamp":"2026-12-13T12:00:05Z","message":{"content":[{"type":"tool_use","id":"s1","name":"Glob","input":{"pattern":"SENTINEL_SECRET_TEXT_999"}}]}}
+{"type":"user","timestamp":"2026-12-13T12:00:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"abc"}]}}

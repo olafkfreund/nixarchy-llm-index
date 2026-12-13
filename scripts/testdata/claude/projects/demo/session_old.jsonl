@@ -1,0 +1,2 @@
+{"type":"assistant","timestamp":"2020-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"old1","name":"Read","input":{"file_path":"/tmp/old"}}]}}
+{"type":"user","timestamp":"2020-01-01T00:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"old1","content":"old content"}]}}

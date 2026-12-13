@@ -1,0 +1,3 @@
+{"type":"tool_call","name":"commandExecution","id":"x1","t":1,"args":"SENTINEL_SECRET_TEXT_999"}
+{"type":"tool_call","name":"llm-index/search","id":"x2","t":2,"args":"SENTINEL_SECRET_TEXT_999"}
+{corrupt ndjson line
