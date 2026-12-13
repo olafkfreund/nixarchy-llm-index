@@ -13,6 +13,7 @@ pub mod extract;
 pub mod index;
 pub mod mcp;
 pub mod proto;
+pub mod qlog;
 pub mod rank;
 pub mod sanitize;
 pub mod status;

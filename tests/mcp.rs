@@ -1309,3 +1309,201 @@ fn golden_search_bytes() {
     assert!(!err_path, "path: {path}");
     assert_eq!(path, EXPECTED_PATH);
 }
+
+#[test]
+fn query_log_privacy_and_schema() {
+    use std::collections::{BTreeSet, HashSet};
+    use std::os::unix::fs::PermissionsExt;
+
+    const SENTINEL_Q: &str = "SENTINEL_QUERY_98765";
+    const SENTINEL_F: &str = "SENTINEL_FOLDER_54321";
+    const SENTINEL_P: &str = "SENTINEL_PATH_11223";
+
+    let fx = Fixture::new("qlog-privacy");
+    let state_dir = fx.cfg.parent().unwrap().join("state");
+
+    // Exercise all four tools on both tiers, with sentinels in query, folder and path,
+    // plus an `arg` error on both tiers.
+    for tier in ["public", "private"] {
+        let mut s = fx.session(tier);
+        let _ = s.ok(
+            "search",
+            json!({"query": format!("kittens {SENTINEL_Q}"), "mode": "words"}),
+        );
+        let _ = s.ok(
+            "search",
+            json!({"query": SENTINEL_Q, "mode": "hybrid", "folder": format!("/home/x/docs/{SENTINEL_F}")}),
+        );
+        let _ = s.ok("get", json!({"path": "/home/x/docs/cats.md"}));
+        let _ = s.ok("recent", json!({"days": 1}));
+        let _ = s.ok("status", json!({}));
+
+        // Arg errors containing sentinels
+        let (err, _) = s.call(
+            "search",
+            json!({"query": SENTINEL_Q, "folder": format!("relative/{SENTINEL_F}")}),
+        );
+        assert!(err);
+        let (err, _) = s.call(
+            "get",
+            json!({"path": format!("/home/x/docs/{SENTINEL_P}.md")}),
+        );
+        assert!(err);
+    }
+
+    // Trigger a `config` error while state_dir is known (missing validation hash).
+    let fx_cfg = Fixture::new("qlog-err-config");
+    let state_cfg = fx_cfg.cfg.parent().unwrap().join("state");
+    fx_cfg
+        .writer
+        .public
+        .execute("DELETE FROM validated", [])
+        .unwrap();
+    {
+        let mut s = fx_cfg.session("public");
+        let (err, _) = s.call("status", json!({}));
+        assert!(err);
+    }
+
+    // Trigger an `internal` error while state_dir is known (dropped FTS table).
+    let fx_int = Fixture::new("qlog-err-internal");
+    let state_int = fx_int.cfg.parent().unwrap().join("state");
+    fx_int
+        .writer
+        .public
+        .execute("DROP TABLE chunks_fts", [])
+        .unwrap();
+    {
+        let mut s = fx_int.session("public");
+        let (err, _) = s.call("search", json!({"query": SENTINEL_Q, "mode": "words"}));
+        assert!(err);
+    }
+
+    let mut seen_tool_tier = HashSet::new();
+    let mut seen_errs = HashSet::new();
+
+    for dir in [&state_dir, &state_cfg, &state_int] {
+        let log_path = dir.join("query-log.jsonl");
+        let meta = std::fs::metadata(&log_path)
+            .unwrap_or_else(|e| panic!("expected query log at {}: {e}", log_path.display()));
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        assert!(!content.is_empty(), "query log at {} is empty", log_path.display());
+        for line in content.lines() {
+            for forbidden in [
+                SENTINEL_Q,
+                SENTINEL_F,
+                SENTINEL_P,
+                "/home/x/docs",
+                "Kittens",
+                "domestic cats",
+            ] {
+                assert!(
+                    !line.contains(forbidden),
+                    "sentinel/content {forbidden:?} leaked into log line: {line}"
+                );
+            }
+
+            let v: Value = serde_json::from_str(line).unwrap();
+            let obj = v.as_object().unwrap();
+            let keys: BTreeSet<&str> = obj.keys().map(String::as_str).collect();
+
+            let tool = obj["tool"].as_str().unwrap();
+            assert!(
+                matches!(tool, "search" | "get" | "recent" | "status"),
+                "bad tool: {tool}"
+            );
+            let tier = obj["tier"].as_str().unwrap();
+            assert!(matches!(tier, "public" | "private"), "bad tier: {tier}");
+            assert!(obj["t"].as_u64().is_some());
+            assert!(obj["ms"].as_u64().is_some());
+            assert!(obj["bytes"].as_u64().is_some());
+
+            let err_val = &obj["err"];
+            let is_err = if err_val.is_null() {
+                seen_errs.insert("null".to_string());
+                false
+            } else {
+                let ek = err_val.as_str().unwrap();
+                assert!(
+                    matches!(ek, "arg" | "config" | "internal"),
+                    "bad err kind: {ek}"
+                );
+                seen_errs.insert(ek.to_string());
+                true
+            };
+
+            let mut expected: BTreeSet<&str> =
+                ["t", "tool", "tier", "ms", "bytes", "err"].into_iter().collect();
+            if tool == "search" {
+                expected.insert("mode");
+                let mode = obj["mode"].as_str().unwrap();
+                assert!(
+                    matches!(mode, "words" | "meaning" | "hybrid"),
+                    "bad mode: {mode}"
+                );
+            }
+            if !is_err && matches!(tool, "search" | "recent") {
+                expected.insert("hits");
+                assert!(obj["hits"].as_u64().is_some());
+            }
+            assert_eq!(keys, expected, "unexpected key set in line: {line}");
+            seen_tool_tier.insert((tool.to_string(), tier.to_string()));
+        }
+    }
+
+    for tier in ["public", "private"] {
+        for tool in ["search", "get", "recent", "status"] {
+            assert!(
+                seen_tool_tier.contains(&(tool.to_string(), tier.to_string())),
+                "missing ({tool}, {tier}) in {seen_tool_tier:?}"
+            );
+        }
+    }
+    for ek in ["null", "arg", "config", "internal"] {
+        assert!(
+            seen_errs.contains(ek),
+            "missing err kind {ek} in {seen_errs:?}"
+        );
+    }
+}
+
+#[test]
+fn query_log_failure_leaves_response_byte_identical() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx_ok = Fixture::new_with_mtime("qlog-rw", 1_700_000_000_000_000_000);
+    let fx_ro = Fixture::new_with_mtime("qlog-ro", 1_700_000_000_000_000_000);
+    let ro_state = fx_ro.cfg.parent().unwrap().join("state");
+
+    struct RestorePerm(PathBuf);
+    impl Drop for RestorePerm {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    std::fs::set_permissions(&ro_state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _guard = RestorePerm(ro_state.clone());
+
+    let mut s_ok = fx_ok.session("public");
+    let mut s_ro = fx_ro.session("public");
+
+    for (tool, args) in [
+        ("search", json!({"query": "kittens", "mode": "words"})),
+        ("get", json!({"path": "/home/x/docs/cats.md"})),
+        ("recent", json!({"days": 1})),
+        ("status", json!({})),
+        ("search", json!({"query": "kittens", "folder": "relative"})),
+    ] {
+        let r_ok = s_ok.call(tool, args.clone());
+        let r_ro = s_ro.call(tool, args);
+        assert_eq!(r_ro, r_ok, "mismatch for {tool} when state dir is read-only");
+    }
+
+    assert!(
+        !ro_state.join("query-log.jsonl").exists(),
+        "log file should not exist in read-only state dir"
+    );
+}
