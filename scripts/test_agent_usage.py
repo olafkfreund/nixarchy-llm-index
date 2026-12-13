@@ -51,7 +51,7 @@ def test_json_and_privacy() -> None:
     assert c["searched_session_median_read_bytes"] == 15  # median of [30, 0]
     assert c["malformed_lines"] == 1
     assert c["tools"] == {
-        "Bash": {"calls": 1, "result_bytes": 2},
+        "Bash": {"calls": 2, "result_bytes": 5},  # + a lone surrogate (3 bytes)
         "Glob": {"calls": 1, "result_bytes": 3},
         "Grep": {"calls": 1, "result_bytes": len(SENTINEL.encode("utf-8"))},
         "Read": {"calls": 1, "result_bytes": 30},
@@ -62,12 +62,13 @@ def test_json_and_privacy() -> None:
     r = data["agent_mcp"]
     assert r["runs"] == 3  # run-old (2020) excluded
     assert r["malformed_lines"] == 1
+    assert r["unreadable_files"] == 0
 
     assert r["by_group"] == [
         {
             "backend": "agy",
-            "role": "implementer",
-            "kind": "task",
+            "role": "worker",
+            "kind": "implement",
             "tool_calls": {
                 "mcp_unknown": 1,
                 "read_file": 1,
@@ -76,11 +77,12 @@ def test_json_and_privacy() -> None:
         },
         {
             "backend": "claude",
-            "role": "implementer",
-            "kind": "task",
+            "role": "worker",
+            "kind": "implement",
             "tool_calls": {
                 "Bash": 1,
                 "mcp__llm-index__search": 1,
+                "other": 1,  # a path-like tool name is never printed
             },
         },
         {
@@ -101,7 +103,7 @@ def test_json_and_privacy() -> None:
             "llm_index_share": 1.0,
             "runs_with_mcp_unknown": 0,
         },
-        "implementer": {
+        "worker": {
             "runs": 2,
             "runs_with_llm_index": 1,
             "llm_index_share": 0.5,

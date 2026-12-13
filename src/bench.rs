@@ -108,7 +108,7 @@ struct ModeSummary {
 /// Run the public-tier benchmark and write output to stdout/stderr.
 pub fn run(
     config_path: &Path,
-    queries_path: &Path,
+    queries_path: Option<&Path>,
     repeat: usize,
     json_out: bool,
     baseline_path: Option<&Path>,
@@ -128,7 +128,7 @@ pub fn run(
 
 fn run_to_writers(
     config_path: &Path,
-    queries_path: &Path,
+    queries_path: Option<&Path>,
     repeat: usize,
     json_out: bool,
     baseline_path: Option<&Path>,
@@ -138,7 +138,11 @@ fn run_to_writers(
     if repeat == 0 {
         return Err("--repeat must be at least 1".into());
     }
-    let queries_raw = std::fs::read_to_string(queries_path)?;
+    // The default set is embedded so an installed binary needs no repo checkout.
+    let queries_raw = match queries_path {
+        Some(p) => std::fs::read_to_string(p)?,
+        None => include_str!("../bench/queries.toml").to_string(),
+    };
     let queries: QueriesFile = toml::from_str(&queries_raw)?;
     if queries.query.is_empty() {
         return Err("queries file contains no [[query]] entries".into());
@@ -327,12 +331,10 @@ fn apply_baseline_deltas(results: &mut [BenchResult], baseline: &BenchReport) {
         .collect();
     for r in results {
         if let Some(b) = map.get(&(r.group.as_str(), r.query.as_str(), r.mode.as_str())) {
+            // Distinct paths: search returns chunks, so a path can repeat.
             let b_set: HashSet<&str> = b.top10.iter().map(String::as_str).collect();
-            let overlap = r
-                .top10
-                .iter()
-                .filter(|p| b_set.contains(p.as_str()))
-                .count();
+            let r_set: HashSet<&str> = r.top10.iter().map(String::as_str).collect();
+            let overlap = r_set.intersection(&b_set).count();
             r.baseline = Some(BaselineResultDelta {
                 delta_ms: round_ms(r.ms - b.ms),
                 top10_identical: r.top10 == b.top10,
@@ -617,7 +619,16 @@ text = "alpha.rs"
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        run_to_writers(&cfg, &queries_path, 2, true, None, &mut stdout, &mut stderr).unwrap();
+        run_to_writers(
+            &cfg,
+            Some(&queries_path),
+            2,
+            true,
+            None,
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
 
         assert!(
             !state.join("private.db").exists(),
@@ -668,7 +679,7 @@ text = "alpha.rs"
         let mut stderr2 = Vec::new();
         run_to_writers(
             &cfg,
-            &queries_path,
+            Some(&queries_path),
             2,
             true,
             Some(&baseline_path),

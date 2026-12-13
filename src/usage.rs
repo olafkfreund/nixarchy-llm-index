@@ -85,12 +85,16 @@ pub fn aggregate(state_dir: &Path, days: u64, now: u64) -> io::Result<UsageRepor
         state_dir.join(LOG_NAME),
     ];
 
+    // Open every generation before reading any, so a rotation mid-read cannot skip one.
+    let mut opened = Vec::new();
     for path in files {
-        let file = match File::open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+        match File::open(&path) {
+            Ok(f) => opened.push(f),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
-        };
+        }
+    }
+    for file in opened {
         let reader = BufReader::new(file);
         // Split on raw bytes so a torn, non-UTF-8 line counts as malformed instead of aborting.
         for line in reader.split(b'\n') {

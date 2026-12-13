@@ -71,6 +71,8 @@ fn append_inner(
     buf.push(b'\n');
 
     let log_path = state_dir.join(LOG_NAME);
+    // shortcut: a writer paused between open and write while others rotate past .2
+    // (over 20 MB) loses its one record; take the lock around the write if that ever matters.
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)

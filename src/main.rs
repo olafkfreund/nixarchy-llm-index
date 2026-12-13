@@ -60,8 +60,9 @@ enum Command {
     },
     /// Benchmark search latency and ranking stability (public tier)
     Bench {
-        #[arg(long, default_value = "bench/queries.toml")]
-        queries: PathBuf,
+        /// Query file; defaults to the built-in bench/queries.toml.
+        #[arg(long)]
+        queries: Option<PathBuf>,
         #[arg(long, default_value_t = 3)]
         repeat: usize,
         #[arg(long)]
@@ -166,7 +167,13 @@ fn main() -> ExitCode {
             repeat,
             json,
             baseline,
-        } => llm_index::bench::run(&config, &queries, repeat, json, baseline.as_deref()),
+        } => llm_index::bench::run(
+            &config,
+            queries.as_deref(),
+            repeat,
+            json,
+            baseline.as_deref(),
+        ),
         Command::Usage { days, json } => llm_index::usage::run(&config, days, json),
         _ => unreachable!(),
     };

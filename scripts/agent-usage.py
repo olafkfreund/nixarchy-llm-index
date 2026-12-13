@@ -10,12 +10,28 @@ import argparse
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from pathlib import Path
 import statistics
 import sys
 from typing import Any
 
 TRACKED_CLAUDE_TOOLS = ("Read", "Grep", "Glob", "Bash")
+# Labels come from untrusted logs: print only short identifier-like names, never paths or text.
+LABEL_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,47}(/[A-Za-z][A-Za-z0-9_.:-]{0,47})?")
+KNOWN_BACKENDS = {"claude", "codex", "agy", "ollama"}
+KNOWN_ROLES = {"manager", "reviewer", "worker", "explorer"}
+KNOWN_KINDS = {"implement", "review", "ask"}
+
+
+def safe_label(value: str) -> str:
+    return value if LABEL_RE.fullmatch(value) else "other"
+
+
+def known(value: Any, allowed: set[str], missing: str) -> str:
+    if not isinstance(value, str) or not value:
+        return missing
+    return value if value in allowed else "other"
 
 
 def parse_iso_utc(value: str) -> datetime | None:
@@ -33,8 +49,9 @@ def is_tracked_claude_tool(name: str) -> bool:
 
 
 def tool_result_bytes(content: Any) -> int:
+    # surrogatepass: a damaged transcript can carry a lone surrogate; count it, don't crash.
     if isinstance(content, str):
-        return len(content.encode("utf-8"))
+        return len(content.encode("utf-8", "surrogatepass"))
     if isinstance(content, list):
         total = 0
         for item in content:
@@ -43,7 +60,7 @@ def tool_result_bytes(content: Any) -> int:
                 and item.get("type") == "text"
                 and isinstance(item.get("text"), str)
             ):
-                total += len(item["text"].encode("utf-8"))
+                total += len(item["text"].encode("utf-8", "surrogatepass"))
         return total
     return 0
 
@@ -52,6 +69,7 @@ def analyze_claude(claude_dir: Path, cutoff: datetime) -> dict[str, Any]:
     tool_counts: dict[str, int] = defaultdict(int)
     tool_bytes: dict[str, int] = defaultdict(int)
     malformed_lines = 0
+    unreadable_files = 0
     sessions_total = 0
     sessions_searched = 0
     search_then_read_sequences = 0
@@ -72,9 +90,15 @@ def analyze_claude(claude_dir: Path, cutoff: datetime) -> dict[str, Any]:
     for jsonl_path in sorted(projects_dir.glob("*/**/*.jsonl")):
         if not jsonl_path.is_file():
             continue
-        file_mtime = datetime.fromtimestamp(
-            jsonl_path.stat().st_mtime, tz=timezone.utc
-        )
+        # A file can vanish or be unreadable mid-scan: count it, never print its path.
+        try:
+            file_mtime = datetime.fromtimestamp(
+                jsonl_path.stat().st_mtime, tz=timezone.utc
+            )
+            lines = jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            unreadable_files += 1
+            continue
         last_ts: datetime | None = None
         use_id_to_name: dict[str, str] = {}
         session_tool_sequence: list[str] = []
@@ -82,71 +106,70 @@ def analyze_claude(claude_dir: Path, cutoff: datetime) -> dict[str, Any]:
         session_read_bytes = 0
         session_did_search = False
 
-        with jsonl_path.open("r", encoding="utf-8", errors="replace") as fh:
-            for raw in fh:
-                line = raw.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except json.JSONDecodeError:
-                    malformed_lines += 1
-                    continue
-                if not isinstance(obj, dict):
-                    malformed_lines += 1
-                    continue
+        for raw in lines:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                malformed_lines += 1
+                continue
+            if not isinstance(obj, dict):
+                malformed_lines += 1
+                continue
 
-                ts_raw = obj.get("timestamp")
-                if isinstance(ts_raw, str):
-                    parsed_ts = parse_iso_utc(ts_raw)
-                    if parsed_ts is not None:
-                        last_ts = parsed_ts
-                effective_ts = last_ts if last_ts is not None else file_mtime
-                if effective_ts < cutoff:
-                    continue
+            ts_raw = obj.get("timestamp")
+            if isinstance(ts_raw, str):
+                parsed_ts = parse_iso_utc(ts_raw)
+                if parsed_ts is not None:
+                    last_ts = parsed_ts
+            effective_ts = last_ts if last_ts is not None else file_mtime
+            if effective_ts < cutoff:
+                continue
 
-                session_has_in_window_event = True
-                kind = obj.get("type")
-                msg = obj.get("message")
-                if not isinstance(msg, dict):
-                    continue
-                content = msg.get("content")
-                if not isinstance(content, list):
-                    continue
+            session_has_in_window_event = True
+            kind = obj.get("type")
+            msg = obj.get("message")
+            if not isinstance(msg, dict):
+                continue
+            content = msg.get("content")
+            if not isinstance(content, list):
+                continue
 
-                if kind == "assistant":
-                    for item in content:
-                        if not isinstance(item, dict) or item.get("type") != "tool_use":
-                            continue
-                        name = item.get("name")
-                        use_id = item.get("id")
-                        if not isinstance(name, str):
-                            continue
-                        if isinstance(use_id, str):
-                            use_id_to_name[use_id] = name
-                        session_tool_sequence.append(name)
-                        if name in ("Grep", "Glob") or name.startswith("mcp__llm-index__"):
-                            session_did_search = True
-                        if is_tracked_claude_tool(name):
-                            tool_counts[name] += 1
+            if kind == "assistant":
+                for item in content:
+                    if not isinstance(item, dict) or item.get("type") != "tool_use":
+                        continue
+                    name = item.get("name")
+                    use_id = item.get("id")
+                    if not isinstance(name, str):
+                        continue
+                    if isinstance(use_id, str):
+                        use_id_to_name[use_id] = name
+                    session_tool_sequence.append(name)
+                    if name in ("Grep", "Glob", "mcp__llm-index__search"):
+                        session_did_search = True
+                    if is_tracked_claude_tool(name):
+                        tool_counts[safe_label(name)] += 1
 
-                elif kind == "user":
-                    for item in content:
-                        if (
-                            not isinstance(item, dict)
-                            or item.get("type") != "tool_result"
-                        ):
-                            continue
-                        use_id = item.get("tool_use_id")
-                        if not isinstance(use_id, str):
-                            continue
-                        name = use_id_to_name.get(use_id)
-                        if name is None or not is_tracked_claude_tool(name):
-                            continue
-                        nbytes = tool_result_bytes(item.get("content"))
-                        tool_bytes[name] += nbytes
-                        if name == "Read":
-                            session_read_bytes += nbytes
+            elif kind == "user":
+                for item in content:
+                    if (
+                        not isinstance(item, dict)
+                        or item.get("type") != "tool_result"
+                    ):
+                        continue
+                    use_id = item.get("tool_use_id")
+                    if not isinstance(use_id, str):
+                        continue
+                    name = use_id_to_name.get(use_id)
+                    if name is None or not is_tracked_claude_tool(name):
+                        continue
+                    nbytes = tool_result_bytes(item.get("content"))
+                    tool_bytes[safe_label(name)] += nbytes
+                    if name == "Read":
+                        session_read_bytes += nbytes
 
         if not session_has_in_window_event:
             continue
@@ -175,6 +198,7 @@ def analyze_claude(claude_dir: Path, cutoff: datetime) -> dict[str, Any]:
         "search_then_read_sequences": search_then_read_sequences,
         "searched_session_median_read_bytes": median_read,
         "malformed_lines": malformed_lines,
+        "unreadable_files": unreadable_files,
         "tools": tools_out,
     }
 
@@ -194,6 +218,7 @@ def classify_run_tool(backend: str, name: str) -> str:
 def analyze_runs(runs_dir: Path, cutoff: datetime) -> dict[str, Any]:
     cutoff_ms = int(cutoff.timestamp() * 1000)
     malformed_lines = 0
+    unreadable_files = 0
     runs_total = 0
     grouped_calls: dict[tuple[str, str, str], dict[str, int]] = defaultdict(
         lambda: defaultdict(int)
@@ -218,6 +243,9 @@ def analyze_runs(runs_dir: Path, cutoff: datetime) -> dict[str, Any]:
             continue
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            unreadable_files += 1
+            continue
         except json.JSONDecodeError:
             malformed_lines += 1
             continue
@@ -231,9 +259,9 @@ def analyze_runs(runs_dir: Path, cutoff: datetime) -> dict[str, Any]:
 
         req = meta.get("request")
         req = req if isinstance(req, dict) else {}
-        backend = req.get("backend") if isinstance(req.get("backend"), str) and req.get("backend") else "unknown"
-        role = req.get("role") if isinstance(req.get("role"), str) and req.get("role") else "default"
-        kind = req.get("kind") if isinstance(req.get("kind"), str) and req.get("kind") else "unknown"
+        backend = known(req.get("backend"), KNOWN_BACKENDS, "unknown")
+        role = known(req.get("role"), KNOWN_ROLES, "default")
+        kind = known(req.get("kind"), KNOWN_KINDS, "unknown")
 
         runs_total += 1
         role_totals[role] += 1
@@ -241,34 +269,41 @@ def analyze_runs(runs_dir: Path, cutoff: datetime) -> dict[str, Any]:
         used_mcp_unknown = False
 
         events_path = run_dir / "events.ndjson"
-        if events_path.is_file():
-            with events_path.open("r", encoding="utf-8", errors="replace") as fh:
-                for raw in fh:
-                    line = raw.strip()
-                    if not line:
-                        continue
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        malformed_lines += 1
-                        continue
-                    if not isinstance(ev, dict):
-                        malformed_lines += 1
-                        continue
-                    if ev.get("type") != "tool_call":
-                        continue
-                    name = ev.get("name")
-                    if not isinstance(name, str) or not name:
-                        continue
+        try:
+            event_lines = (
+                events_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if events_path.is_file()
+                else []
+            )
+        except OSError:
+            unreadable_files += 1
+            event_lines = []
+        for raw in event_lines:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                malformed_lines += 1
+                continue
+            if not isinstance(ev, dict):
+                malformed_lines += 1
+                continue
+            if ev.get("type") != "tool_call":
+                continue
+            name = ev.get("name")
+            if not isinstance(name, str) or not name:
+                continue
 
-                    cls = classify_run_tool(backend, name)
-                    if cls == "llm_index":
-                        used_llm_index = True
-                    elif cls == "mcp_unknown":
-                        used_mcp_unknown = True
+            cls = classify_run_tool(backend, name)
+            if cls == "llm_index":
+                used_llm_index = True
+            elif cls == "mcp_unknown":
+                used_mcp_unknown = True
 
-                    reported_name = "mcp_unknown" if cls == "mcp_unknown" else name
-                    grouped_calls[(backend, role, kind)][reported_name] += 1
+            reported_name = "mcp_unknown" if cls == "mcp_unknown" else safe_label(name)
+            grouped_calls[(backend, role, kind)][reported_name] += 1
 
         if used_llm_index:
             role_llm_index[role] += 1
@@ -300,6 +335,7 @@ def analyze_runs(runs_dir: Path, cutoff: datetime) -> dict[str, Any]:
     return {
         "runs": runs_total,
         "malformed_lines": malformed_lines,
+        "unreadable_files": unreadable_files,
         "by_group": by_group,
         "by_role": by_role,
     }

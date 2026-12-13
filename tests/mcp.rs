@@ -1301,9 +1301,12 @@ fn golden_search_bytes() {
     assert!(!err_words, "words: {words}");
     assert_eq!(words, EXPECTED_WORDS);
 
-    let (err_hybrid, hybrid) = s.call("search", json!({"query": "kittens", "mode": "hybrid"}));
-    assert!(!err_hybrid, "hybrid: {hybrid}");
-    assert_eq!(hybrid, EXPECTED_HYBRID);
+    // Without a model, hybrid falls back to words, so its golden only holds with one.
+    if llm_index::model_dir() != "unset" {
+        let (err_hybrid, hybrid) = s.call("search", json!({"query": "kittens", "mode": "hybrid"}));
+        assert!(!err_hybrid, "hybrid: {hybrid}");
+        assert_eq!(hybrid, EXPECTED_HYBRID);
+    }
 
     let (err_path, path) = s.call("search", json!({"query": "cats", "field": "path"}));
     assert!(!err_path, "path: {path}");
