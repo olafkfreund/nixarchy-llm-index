@@ -69,6 +69,9 @@ enum Command {
         json: bool,
         #[arg(long)]
         baseline: Option<PathBuf>,
+        /// Search with `detail: true` (full passages and titles).
+        #[arg(long)]
+        detail: bool,
     },
     /// Summarize MCP query log usage
     Usage {
@@ -167,12 +170,14 @@ fn main() -> ExitCode {
             repeat,
             json,
             baseline,
+            detail,
         } => llm_index::bench::run(
             &config,
             queries.as_deref(),
             repeat,
             json,
             baseline.as_deref(),
+            detail,
         ),
         Command::Usage { days, json } => llm_index::usage::run(&config, days, json),
         _ => unreachable!(),
