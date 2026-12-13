@@ -1389,7 +1389,11 @@ fn query_log_privacy_and_schema() {
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
 
         let content = std::fs::read_to_string(&log_path).unwrap();
-        assert!(!content.is_empty(), "query log at {} is empty", log_path.display());
+        assert!(
+            !content.is_empty(),
+            "query log at {} is empty",
+            log_path.display()
+        );
         for line in content.lines() {
             for forbidden in [
                 SENTINEL_Q,
@@ -1434,8 +1438,9 @@ fn query_log_privacy_and_schema() {
                 true
             };
 
-            let mut expected: BTreeSet<&str> =
-                ["t", "tool", "tier", "ms", "bytes", "err"].into_iter().collect();
+            let mut expected: BTreeSet<&str> = ["t", "tool", "tier", "ms", "bytes", "err"]
+                .into_iter()
+                .collect();
             if tool == "search" {
                 expected.insert("mode");
                 let mode = obj["mode"].as_str().unwrap();
@@ -1499,7 +1504,10 @@ fn query_log_failure_leaves_response_byte_identical() {
     ] {
         let r_ok = s_ok.call(tool, args.clone());
         let r_ro = s_ro.call(tool, args);
-        assert_eq!(r_ro, r_ok, "mismatch for {tool} when state dir is read-only");
+        assert_eq!(
+            r_ro, r_ok,
+            "mismatch for {tool} when state dir is read-only"
+        );
     }
 
     assert!(

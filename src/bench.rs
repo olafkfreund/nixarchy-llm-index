@@ -165,7 +165,9 @@ fn run_to_writers(
     for q in &queries.query {
         let is_path = q.group == "path";
         for mode in ModeKind::ALL {
-            results.push(bench_one(&mut core, &q.group, &q.text, mode, is_path, repeat));
+            results.push(bench_one(
+                &mut core, &q.group, &q.text, mode, is_path, repeat,
+            ));
         }
     }
 
@@ -191,7 +193,10 @@ fn run_to_writers(
     Ok(())
 }
 
-fn emit_diagnostics(status_val: &Value, err: &mut dyn Write) -> Result<IndexCounts, Box<dyn Error>> {
+fn emit_diagnostics(
+    status_val: &Value,
+    err: &mut dyn Write,
+) -> Result<IndexCounts, Box<dyn Error>> {
     let roots = status_val["roots"]
         .as_array()
         .ok_or("status output missing roots array")?;
@@ -370,15 +375,14 @@ fn build_summary(results: &[BenchResult], baseline: Option<&BenchReport>) -> Ben
             ok_bytes[ok_bytes.len() / 2]
         };
 
-        let (baseline_delta_p50_ms, baseline_delta_p95_ms) = match baseline
-            .and_then(|b| b.summary.modes.get(key))
-        {
-            Some(bm) => (
-                Some(round_ms(p50_ms - bm.p50_ms)),
-                Some(round_ms(p95_ms - bm.p95_ms)),
-            ),
-            None => (None, None),
-        };
+        let (baseline_delta_p50_ms, baseline_delta_p95_ms) =
+            match baseline.and_then(|b| b.summary.modes.get(key)) {
+                Some(bm) => (
+                    Some(round_ms(p50_ms - bm.p50_ms)),
+                    Some(round_ms(p95_ms - bm.p95_ms)),
+                ),
+                None => (None, None),
+            };
 
         modes.insert(
             key.to_string(),
@@ -489,7 +493,9 @@ mod tests {
     use crate::db::{Mode, Store};
     use crate::embed::DIM;
 
-    fn make_bench_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    fn make_bench_fixture(
+        name: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let dir =
             std::env::temp_dir().join(format!("llm-index-bench-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -611,16 +617,7 @@ text = "alpha.rs"
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        run_to_writers(
-            &cfg,
-            &queries_path,
-            2,
-            true,
-            None,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
+        run_to_writers(&cfg, &queries_path, 2, true, None, &mut stdout, &mut stderr).unwrap();
 
         assert!(
             !state.join("private.db").exists(),

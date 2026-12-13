@@ -199,10 +199,7 @@ mod tests {
         let hook = |p2: &Path| {
             if p2.exists() {
                 let g = dropped_gen.fetch_add(1, Ordering::Relaxed);
-                let dst = p2
-                    .parent()
-                    .unwrap()
-                    .join(format!("{LOG_NAME}.dropped.{g}"));
+                let dst = p2.parent().unwrap().join(format!("{LOG_NAME}.dropped.{g}"));
                 let _ = std::fs::rename(p2, dst);
             }
         };
@@ -238,8 +235,12 @@ mod tests {
             }
             let text = std::fs::read_to_string(path).unwrap();
             for line in text.lines() {
-                let v: serde_json::Value = serde_json::from_str(line)
-                    .unwrap_or_else(|e| panic!("corrupt/interleaved line in {}: {e}: {line}", path.display()));
+                let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| {
+                    panic!(
+                        "corrupt/interleaved line in {}: {e}: {line}",
+                        path.display()
+                    )
+                });
                 let seq = v["ms"].as_u64().unwrap();
                 assert!(
                     seen.insert(seq),
