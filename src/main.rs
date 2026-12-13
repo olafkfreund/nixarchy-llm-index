@@ -69,6 +69,13 @@ enum Command {
         #[arg(long)]
         baseline: Option<PathBuf>,
     },
+    /// Summarize MCP query log usage
+    Usage {
+        #[arg(long, default_value_t = 30)]
+        days: u64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Recall evaluation on an indexed fixture (test-only)
     #[cfg(feature = "eval")]
     #[command(hide = true)]
@@ -160,6 +167,7 @@ fn main() -> ExitCode {
             json,
             baseline,
         } => llm_index::bench::run(&config, &queries, repeat, json, baseline.as_deref()),
+        Command::Usage { days, json } => llm_index::usage::run(&config, days, json),
         _ => unreachable!(),
     };
     match result {
