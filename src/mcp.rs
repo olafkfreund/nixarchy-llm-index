@@ -56,22 +56,22 @@ struct StatusArgs {}
 #[serde(deny_unknown_fields)]
 pub(crate) struct SearchArgs {
     /// Words (whole tokens, case and accent insensitive; "quoted phrases") or a description.
-    query: String,
+    pub(crate) query: String,
     /// hybrid (default), words or meaning. With field title/path, meaning mode searches words.
-    mode: Option<ModeArg>,
+    pub(crate) mode: Option<ModeArg>,
     /// any (default), title or path.
-    field: Option<FieldArg>,
+    pub(crate) field: Option<FieldArg>,
     /// Absolute folder; matches whole path components.
-    folder: Option<String>,
+    pub(crate) folder: Option<String>,
     /// File type: pdf, docx, code, ...
     #[serde(rename = "type")]
-    file_type: Option<String>,
+    pub(crate) file_type: Option<String>,
     /// Only files modified at or after this Unix time (seconds).
-    after: Option<i64>,
+    pub(crate) after: Option<i64>,
     /// Only files modified at or before this Unix time (seconds).
-    before: Option<i64>,
+    pub(crate) before: Option<i64>,
     /// Hits to return: default 10, at most 50.
-    limit: Option<usize>,
+    pub(crate) limit: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -110,7 +110,7 @@ pub(crate) enum Fail {
 }
 
 impl Fail {
-    fn text(self, public: bool) -> String {
+    pub(crate) fn text(self, public: bool) -> String {
         match self {
             Fail::Config(m) | Fail::Internal(m) if !public => m,
             Fail::Config(_) => PUBLIC_CHECKING.into(),
@@ -671,7 +671,7 @@ impl Core {
         Ok(json!({ "files": files }).to_string())
     }
 
-    fn status(&mut self) -> Result<String, Fail> {
+    pub(crate) fn status(&mut self) -> Result<String, Fail> {
         self.check()?;
         let store = self.store();
         let _snapshot = self.snapshot()?;

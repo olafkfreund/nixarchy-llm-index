@@ -1,0 +1,97 @@
+# Public-tier benchmark queries (6 per group = 24 queries).
+
+[[query]]
+group = "identifier"
+text = "FS_IOC_GETFSUUID"
+
+[[query]]
+group = "identifier"
+text = "adopt_uuid"
+
+[[query]]
+group = "identifier"
+text = "search_json"
+
+[[query]]
+group = "identifier"
+text = "dot_i8"
+
+[[query]]
+group = "identifier"
+text = "skipped_dirs"
+
+[[query]]
+group = "identifier"
+text = "linked_worktree"
+
+[[query]]
+group = "phrase"
+text = "agent bus guard hook"
+
+[[query]]
+group = "phrase"
+text = "untrusted document content"
+
+[[query]]
+group = "phrase"
+text = "public tier"
+
+[[query]]
+group = "phrase"
+text = "landlock available"
+
+[[query]]
+group = "phrase"
+text = "skipped_symlinks"
+
+[[query]]
+group = "phrase"
+text = "whole path components"
+
+[[query]]
+group = "question"
+text = "how does the scanner skip linked git worktrees"
+
+[[query]]
+group = "question"
+text = "how does public tier hide private roots"
+
+[[query]]
+group = "question"
+text = "how are embeddings computed and searched"
+
+[[query]]
+group = "question"
+text = "how does landlock sandbox worker processes"
+
+[[query]]
+group = "question"
+text = "how are spreadsheet cells extracted"
+
+[[query]]
+group = "question"
+text = "how does mcp handle unknown arguments"
+
+[[query]]
+group = "path"
+text = "llm-index.nix"
+
+[[query]]
+group = "path"
+text = "hm-module.nix"
+
+[[query]]
+group = "path"
+text = "src/mcp.rs"
+
+[[query]]
+group = "path"
+text = "src/rank.rs"
+
+[[query]]
+group = "path"
+text = "src/worker/scan.rs"
+
+[[query]]
+group = "path"
+text = "tests/mcp.rs"

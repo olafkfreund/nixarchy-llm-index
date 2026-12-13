@@ -1,6 +1,7 @@
 //! llm-index library root.
 
 pub mod auth;
+pub mod bench;
 pub mod chunk;
 pub mod config;
 pub mod db;
