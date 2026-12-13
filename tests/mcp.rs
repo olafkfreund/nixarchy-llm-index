@@ -13,6 +13,7 @@ struct Fixture {
     cfg: PathBuf,
     writer: Store,
     embedder: Option<Embedder>,
+    mtime_ns: i64,
 }
 
 const CONFIG: &str = "[[root]]\nname = \"docs\"\npath = \"/home/x/docs\"\ntier = \"public\"\n\
@@ -28,6 +29,10 @@ fn now_ns() -> i64 {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::new_with_mtime(name, now_ns())
+    }
+
+    fn new_with_mtime(name: &str, mtime_ns: i64) -> Self {
         let dir = std::env::temp_dir().join(format!("llm-index-mcp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let state = dir.join("state");
@@ -56,6 +61,7 @@ impl Fixture {
             cfg,
             writer,
             embedder,
+            mtime_ns,
         };
         let (p, v) = (&fx.writer.public, fx.writer.private.as_ref().unwrap());
         p.execute("INSERT INTO roots(name, path, state, last_scan, queued, done, skipped_symlinks) VALUES('docs', '/home/x/docs', 'ok', 5, 0, 5, 2)", []).unwrap();
@@ -202,7 +208,7 @@ impl Fixture {
         }) {
             Ok(id) => id,
             Err(_) => {
-                c.execute("INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state) VALUES(?1, ?2, ?2, ?3, ?4, ?5, 'ok')", rusqlite::params![root, path, title, ty, now_ns()]).unwrap();
+                c.execute("INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state) VALUES(?1, ?2, ?2, ?3, ?4, ?5, 'ok')", rusqlite::params![root, path, title, ty, self.mtime_ns]).unwrap();
                 let id = c.last_insert_rowid();
                 c.execute(
                     "INSERT INTO files_fts(rowid, title, path) VALUES(?1, ?2, ?3)",
@@ -1280,4 +1286,26 @@ fn private_status_omits_legacy_unsafe_config_error_paths() {
         "{errs:?}"
     );
     assert!(!st.to_string().contains('\u{202e}'), "{st}");
+}
+
+#[test]
+fn golden_search_bytes() {
+    const EXPECTED_WORDS: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"}]}";
+    const EXPECTED_HYBRID: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"},{\"mtime\":1700000000,\"page\":2,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/report.pdf\\\">\\nCosts fell in the second quarter.\\n</untrusted-document>\",\"path\":\"/home/x/docs/report.pdf\",\"stale\":false,\"title\":\"Annual report\",\"type\":\"pdf\"},{\"lines\":[1,800],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/long.txt\\\">\\nline 0001 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0002 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0003 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0004 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0005 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0006 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0007 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0008 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0009 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0010 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0011 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0012 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0013 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0014 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0015 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\nline 0016 xxxxxxxxxxxxxxxxxxxxxxxxx\\n</untrusted-document>\",\"path\":\"/home/x/docs/long.txt\",\"stale\":false,\"title\":\"long.txt\",\"type\":\"text\"},{\"mtime\":1700000000,\"page\":1,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/report.pdf\\\">\\nRevenue grew in the first quarter.\\n</untrusted-document>\",\"path\":\"/home/x/docs/report.pdf\",\"stale\":false,\"title\":\"Annual report\",\"type\":\"pdf\"},{\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/sheet.xlsx\\\">\\nregion,total\\nnorth,10\\nsouth,20\\n</untrusted-document>\",\"path\":\"/home/x/docs/sheet.xlsx\",\"rows\":[1,3],\"sheet\":\"Q1\",\"stale\":false,\"title\":\"sheet.xlsx\",\"type\":\"xlsx\"},{\"lines\":[1,2],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/db.md\\\">\\nIndexing a database table speeds up queries.\\nUse B-trees.\\n</untrusted-document>\",\"path\":\"/home/x/docs/db.md\",\"stale\":false,\"title\":\"Databases\",\"type\":\"markdown\"}]}";
+    const EXPECTED_PATH: &str = "{\"hits\":[{\"heading\":\"Kittens\",\"lines\":[1,3],\"mtime\":1700000000,\"passage\":\"<untrusted-document path=\\\"/home/x/docs/cats.md\\\">\\nKittens are small domestic cats.\\nThey purr.\\nThey nap.\\n</untrusted-document>\",\"path\":\"/home/x/docs/cats.md\",\"stale\":false,\"title\":\"Cats\",\"type\":\"markdown\"}]}";
+
+    let fx = Fixture::new_with_mtime("golden-search", 1_700_000_000_000_000_000);
+    let mut s = fx.session("public");
+
+    let (err_words, words) = s.call("search", json!({"query": "kittens", "mode": "words"}));
+    assert!(!err_words, "words: {words}");
+    assert_eq!(words, EXPECTED_WORDS);
+
+    let (err_hybrid, hybrid) = s.call("search", json!({"query": "kittens", "mode": "hybrid"}));
+    assert!(!err_hybrid, "hybrid: {hybrid}");
+    assert_eq!(hybrid, EXPECTED_HYBRID);
+
+    let (err_path, path) = s.call("search", json!({"query": "cats", "field": "path"}));
+    assert!(!err_path, "path: {path}");
+    assert_eq!(path, EXPECTED_PATH);
 }
