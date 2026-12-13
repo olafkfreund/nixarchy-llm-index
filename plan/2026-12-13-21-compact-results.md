@@ -175,6 +175,8 @@ Revert the merge. Clients get the full shape again. No data changes.
   `src/` → exit 101, the default hit has `passage` and no `snippet`.
 - 1: `nix develop -c cargo test` → 245 passed, 0 failed, 1 ignored;
   clippy and `cargo fmt --check` → clean.
+- 2: `cargo test --test mcp tools_list_within_byte_budget` → 3,671 bytes
+  (budget 3,686, G5); `markdownlint-cli2 docs/reference.md` → 0 errors.
 
 ## Review triage
 

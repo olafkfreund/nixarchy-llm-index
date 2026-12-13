@@ -1751,3 +1751,16 @@ fn hostile_snippet_has_no_raw_tags_or_split_entities() {
     assert!(snip.contains("&lt;script>"), "{snip}");
     assert!(snip.contains("&amp;lt;"), "{snip}");
 }
+
+#[test]
+fn tools_list_within_byte_budget() {
+    let fx = Fixture::new("tools-list-budget");
+    let mut s = fx.session("public");
+    let raw = s.raw("tools/list", json!({}));
+    let bytes = raw.to_string().len();
+    eprintln!("tools/list raw bytes: {bytes}");
+    assert!(
+        bytes <= 3686,
+        "tools/list response {bytes} bytes exceeds 3686 byte budget"
+    );
+}
