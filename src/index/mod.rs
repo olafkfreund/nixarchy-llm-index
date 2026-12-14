@@ -504,6 +504,7 @@ pub fn run(config_path: &Path) -> Result<(), Box<dyn Error>> {
             sched.handle(id, ev, now);
         }
         sched.tick(now);
+        sched.sink.flush_vectors(false);
     }
 }
 
