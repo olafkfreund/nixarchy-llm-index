@@ -1,6 +1,7 @@
 //! SQLite storage: `public.db` and `private.db` with one schema, plus the `dot_i8` and
 //! `visible` scalar functions. A public-only store never opens or can attach `private.db`.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -115,11 +116,14 @@ fn open(path: &Path, mode: Mode, private: bool) -> Res<Connection> {
     Ok(conn)
 }
 
+const VISIBLE_CACHE_MAX: usize = 200_000;
+
 #[derive(Default)]
 struct State {
     config: Option<Config>,
     states: RootStates,
     validated: Validated,
+    cache: HashMap<Box<str>, Option<Tier>>,
 }
 
 pub struct Store {
@@ -147,14 +151,25 @@ impl Store {
         let open_db = |name: &str, private| -> Res<Connection> {
             let conn = open(&dir.join(name), mode, private)?;
             let st = state.clone();
-            // Without a config, nothing is visible.
+            // Without a config, nothing is visible. Never SQLITE_DETERMINISTIC: inputs
+            // (config, root states) change between calls on the same connection.
             conn.create_scalar_function("visible", 1, FunctionFlags::SQLITE_UTF8, move |ctx| {
-                let path = ctx.get::<String>(0)?;
-                let guard = st.lock().unwrap();
-                let tier = guard
-                    .config
-                    .as_ref()
-                    .and_then(|c| auth::visible(&path, c, &guard.states, &guard.validated));
+                let raw = ctx.get_raw(0);
+                let path = raw.as_str()?;
+                let mut guard = st.lock().unwrap();
+                let tier = if let Some(&tier) = guard.cache.get(path) {
+                    tier
+                } else {
+                    let tier = guard
+                        .config
+                        .as_ref()
+                        .and_then(|c| auth::visible(path, c, &guard.states, &guard.validated));
+                    if guard.cache.len() >= VISIBLE_CACHE_MAX {
+                        guard.cache.clear();
+                    }
+                    guard.cache.insert(path.into(), tier);
+                    tier
+                };
                 Ok(tier.map(|t| {
                     if t == Tier::Public {
                         "public"
@@ -185,7 +200,9 @@ impl Store {
 
     /// The caller's in-memory config; root states and `validated` come from the DBs per call.
     pub fn set_config(&self, config: Config) {
-        self.state.lock().unwrap().config = Some(config);
+        let mut st = self.state.lock().unwrap();
+        st.config = Some(config);
+        st.cache.clear();
     }
 
     pub fn with_config<R>(&self, f: impl FnOnce(&Config) -> R) -> Option<R> {
@@ -194,11 +211,13 @@ impl Store {
 
     /// Config became missing or invalid: nothing is visible and the public gate stays closed.
     pub fn clear_config(&self) {
-        self.state.lock().unwrap().config = None;
+        let mut st = self.state.lock().unwrap();
+        st.config = None;
+        st.cache.clear();
     }
 
     /// Start of every tool call: open a read transaction on each DB, then load `roots`
-    /// states and `validated` inside it, so every leg sees one snapshot. No caching.
+    /// states and `validated` inside it, so every leg sees one snapshot.
     pub fn begin(&self) -> Res<Snapshot<'_>> {
         let snap = Snapshot(self);
         for conn in self.conns() {
@@ -228,6 +247,9 @@ impl Store {
             }
         }
         let mut st = self.state.lock().unwrap();
+        if st.states != states {
+            st.cache.clear();
+        }
         st.states = states;
         st.validated = validated;
         Ok(snap)
@@ -342,5 +364,156 @@ pub mod tests {
             .query_row("SELECT dot_i8(?, ?)", [&a, &b], |r| r.get(0))
             .unwrap();
         assert_eq!(d, -3072);
+    }
+
+    fn cfg_with_root() -> Config {
+        toml::from_str(
+            "state_dir = \"/state\"\n[[root]]\nname = \"h\"\npath = \"/home/x\"\ntier = \"public\"\n",
+        )
+        .unwrap()
+    }
+
+    fn cfg_without_root() -> Config {
+        toml::from_str(
+            "state_dir = \"/state\"\n[[root]]\nname = \"other\"\npath = \"/other\"\ntier = \"public\"\n",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn visibility_cache_follows_inputs() {
+        let dir = tmp("vis-cache");
+        let w = Store::open(&dir, Mode::Writer).unwrap();
+        let file = "/home/x/doc.txt";
+        let root_hash = auth::path_hash(Path::new("/home/x")).unwrap();
+        w.public
+            .execute(
+                "INSERT INTO roots(name, path, kind, state, last_scan, queued, done, skipped_symlinks) \
+                 VALUES('h', '/home/x', 'local', 'ok', 1, 0, 1, 0)",
+                [],
+            )
+            .unwrap();
+        w.public
+            .execute(
+                "INSERT INTO validated(path_blake3, config_error) VALUES(?, 0)",
+                [root_hash.as_bytes().as_slice()],
+            )
+            .unwrap();
+        w.public
+            .execute(
+                "INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state) \
+                 VALUES('h', 'doc.txt', ?, 'doc', 'text', 1, 'ok')",
+                [file],
+            )
+            .unwrap();
+
+        let s = Store::open(&dir, Mode::PublicOnly).unwrap();
+        let query_file = |s: &Store| -> Option<String> {
+            s.public
+                .query_row(
+                    "SELECT abspath FROM files WHERE visible(abspath) = 'public'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok()
+        };
+        let sql_visible = |s: &Store, path: &str| -> Option<String> {
+            s.public
+                .query_row("SELECT visible(?)", [path], |r| r.get(0))
+                .unwrap()
+        };
+        let prime_cached_positive = |s: &Store| {
+            let _snap = s.begin().unwrap();
+            assert!(s.gate().is_ok());
+            assert_eq!(query_file(s).as_deref(), Some(file));
+            assert_eq!(
+                s.state.lock().unwrap().cache.get(file).copied(),
+                Some(Some(Tier::Public))
+            );
+        };
+
+        // Cached positive -> config without the file's root -> SQL visible() returns NULL.
+        s.set_config(cfg_with_root());
+        prime_cached_positive(&s);
+        s.set_config(cfg_without_root());
+        {
+            let _snap = s.begin().unwrap();
+            assert_eq!(sql_visible(&s, file), None);
+            assert_eq!(query_file(&s), None);
+        }
+
+        // Back to a valid config -> visible again.
+        s.set_config(cfg_with_root());
+        prime_cached_positive(&s);
+
+        // Cached positive -> clear_config -> SQL visible() returns NULL and gate closes.
+        s.clear_config();
+        {
+            let _snap = s.begin().unwrap();
+            assert_eq!(sql_visible(&s, file), None);
+            assert_eq!(s.gate(), Err(auth::PUBLIC_CHECKING));
+        }
+
+        // Cached positive -> roots row set to config_error -> not public.
+        s.set_config(cfg_with_root());
+        prime_cached_positive(&s);
+        w.public
+            .execute(
+                "UPDATE roots SET state = 'config_error' WHERE name = 'h'",
+                [],
+            )
+            .unwrap();
+        {
+            let _snap = s.begin().unwrap();
+            assert_eq!(sql_visible(&s, file), None);
+            assert_eq!(query_file(&s), None);
+            assert_eq!(s.gate(), Err(auth::PUBLIC_CHECKING));
+        }
+
+        // Back to a valid root state -> visible again.
+        w.public
+            .execute("UPDATE roots SET state = 'ok' WHERE name = 'h'", [])
+            .unwrap();
+        prime_cached_positive(&s);
+
+        // Cached positive -> validated error row -> gate() errors for the public store,
+        // while SQL visible() is unchanged (as today).
+        w.public
+            .execute(
+                "UPDATE validated SET config_error = 1 WHERE path_blake3 = ?",
+                [root_hash.as_bytes().as_slice()],
+            )
+            .unwrap();
+        {
+            let _snap = s.begin().unwrap();
+            assert_eq!(s.gate(), Err(auth::PUBLIC_CHECKING));
+            assert_eq!(sql_visible(&s, file).as_deref(), Some("public"));
+            assert_eq!(query_file(&s).as_deref(), Some(file));
+            assert_eq!(
+                sql_visible(&s, "/home/x/uncached.txt").as_deref(),
+                Some("public")
+            );
+        }
+    }
+
+    #[test]
+    fn cache_is_bounded() {
+        let dir = tmp("vis-bound");
+        drop(Store::open(&dir, Mode::Writer).unwrap());
+        let s = Store::open(&dir, Mode::PublicOnly).unwrap();
+        s.set_config(cfg_with_root());
+        let _snap = s.begin().unwrap();
+        let mut stmt = s.public.prepare("SELECT visible(?)").unwrap();
+        for i in 0..=VISIBLE_CACHE_MAX {
+            let path = format!("/home/x/f/{i}");
+            let tier: Option<String> = stmt.query_row([&path], |r| r.get(0)).unwrap();
+            assert_eq!(tier.as_deref(), Some("public"));
+        }
+        let len = s.state.lock().unwrap().cache.len();
+        assert!(
+            len <= VISIBLE_CACHE_MAX,
+            "cache grew to {len}, expected <= {VISIBLE_CACHE_MAX}"
+        );
+        assert!(len > 0);
     }
 }
