@@ -164,7 +164,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 }
 
 /// No `<` or `&` survives, so nothing in the text can form or close a tag, in any case.
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;")
 }
 
@@ -885,36 +885,45 @@ impl Server {
         let ms = t0.elapsed().as_millis() as u64;
         let state_dir = core.state_dir.clone();
         drop(core);
-
-        let (bytes, hits, err) = match &res {
-            Ok((body, hits)) => (body.len(), *hits, None),
-            Err(e) => {
-                let kind = match e {
-                    Fail::Arg(_) => "arg",
-                    Fail::Config(_) => "config",
-                    Fail::Internal(_) => "internal",
-                };
-                (0, None, Some(kind))
-            }
-        };
-
-        if let Some(dir) = state_dir {
-            let rec = qlog::Record {
-                t: qlog::now_unix_s(),
-                tool,
-                tier: if public { "public" } else { "private" },
-                mode,
-                ms,
-                bytes,
-                hits,
-                err,
-            };
-            qlog::append(&dir, &rec);
-        } else {
-            qlog::record_error();
-        }
-
+        log_call(state_dir.as_deref(), tool, public, mode, ms, &res);
         res.map(|(s, _)| s).map_err(|e| e.text(public))
+    }
+}
+
+/// One query-log record for a tool call (MCP or CLI); counts an error when there is no state dir.
+pub(crate) fn log_call(
+    state_dir: Option<&Path>,
+    tool: &str,
+    public: bool,
+    mode: Option<&str>,
+    ms: u64,
+    res: &Result<(String, Option<usize>), Fail>,
+) {
+    let (bytes, hits, err) = match res {
+        Ok((body, hits)) => (body.len(), *hits, None),
+        Err(e) => {
+            let kind = match e {
+                Fail::Arg(_) => "arg",
+                Fail::Config(_) => "config",
+                Fail::Internal(_) => "internal",
+            };
+            (0, None, Some(kind))
+        }
+    };
+    if let Some(dir) = state_dir {
+        let rec = qlog::Record {
+            t: qlog::now_unix_s(),
+            tool,
+            tier: if public { "public" } else { "private" },
+            mode,
+            ms,
+            bytes,
+            hits,
+            err,
+        };
+        qlog::append(dir, &rec);
+    } else {
+        qlog::record_error();
     }
 }
 
@@ -962,6 +971,10 @@ impl Server {
 impl rmcp::ServerHandler for Server {}
 
 impl Core {
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        self.state_dir.as_deref()
+    }
+
     pub(crate) fn open_public(config_path: &Path) -> Core {
         Self::new(config_path, true)
     }

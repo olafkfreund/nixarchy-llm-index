@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod bench;
 pub mod chunk;
+pub mod cli;
 pub mod config;
 pub mod db;
 pub mod deny;

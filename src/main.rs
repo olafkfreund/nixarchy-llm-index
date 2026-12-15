@@ -51,6 +51,8 @@ enum Command {
         #[arg(long, value_enum)]
         tier: Tier,
     },
+    /// Search the public index from the shell
+    Search(llm_index::cli::Args),
     /// Show index status
     Status {
         #[arg(long)]
@@ -151,6 +153,7 @@ fn main() -> ExitCode {
     }
     let result = match cli.command {
         Command::Mcp { tier } => llm_index::mcp::run(&config, matches!(tier, Tier::Public)),
+        Command::Search(args) => llm_index::cli::run(&config, args),
         Command::Status { json, brief } => llm_index::status::run(&config, json, brief),
         Command::Bench(args) => llm_index::bench::run(&config, args),
         Command::Usage { days, json } => llm_index::usage::run(&config, days, json),
