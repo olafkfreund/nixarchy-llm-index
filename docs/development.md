@@ -75,13 +75,40 @@ nix build .#checks.x86_64-linux.sandbox -L
 `bench/run.sh` builds a 10,000-file corpus and measures indexing time, memory
 and latency against the targets. Method and results: [benchmark](benchmark.md).
 
-`llm-index bench [--queries FILE] [--repeat N] [--json] [--baseline FILE] [--detail]`
-runs the query suite (`bench/queries.toml`, built into the binary; default 3
-repeats) against the public index (`Core::open_public`, never opening
-`private.db` or writing the query log) and reports per-mode `p50`/`p95` ms
-and response bytes. Each result's `top10` holds the first 16 hex digits of
-each path's BLAKE3 hash, never the path, so a baseline can be committed.
-`--baseline` compares top-10 identity and distinct-path overlap.
+`llm-index bench` runs the built-in `bench/queries.toml` suite against the
+public index and reports per-mode `p50`/`p95` latency and response bytes.
+Use `--queries FILE` to choose another suite, `--repeat N` to change the
+default of three timed runs, or `--detail` to include full passages and
+titles in the measured response. The benchmark skips the query log.
+
+In `--json` output, `first_query_ms` measures the first suite query in hybrid
+mode before status and warm-up. `rss_anon_kb` samples `RssAnon` from
+`/proc/self/status` at the end and is `null` if unavailable. Public
+`top10` entries hold the first 16 hex digits of each path's BLAKE3 hash.
+`--baseline FILE` compares top-10 identity and distinct-path overlap.
+
+With the indexer idle, run the exact SQL scan and the side-file search back
+to back to measure recall on the same index.
+
+```sh
+llm-index bench --exact --json > exact.json
+llm-index bench --json --reference exact.json
+```
+
+`--reference` reports shared distinct paths divided by distinct reference
+top-10 paths for each query and mode. The mean for each mode excludes
+queries with missing or empty reference lists.
+
+`--private` is for the owner to run locally only. It searches both tiers
+and reports aggregate timings and counts. It excludes paths, hashes and
+recall, and conflicts with `--baseline` and `--reference`.
+
+The indexer publishes `vec1-public.bin` and `vec1-private.bin` in the state
+folder. Servers map the side files read-only. Newly indexed chunks can take
+up to 30 seconds to appear in meaning search. A missing or invalid side
+file falls back to the SQL scan and logs one line to stderr per process.
+
+> meaning search: vector side file unavailable, using SQL scan
 
 ## Agent usage
 
@@ -107,7 +134,7 @@ python3 -I scripts/test_agent_usage.py
 | `src/worker/` | Sandboxed workers: scan, extract, watch, sandbox setup. |
 | `src/extract/` | Parsers per file type. |
 | `src/mcp.rs`, `src/rank.rs`, `src/status.rs` | MCP server, search, status. |
-| `src/bench.rs`, `src/qlog.rs`, `src/usage.rs` | Public-tier benchmark, query log, usage summary. |
+| `src/bench.rs`, `src/qlog.rs`, `src/usage.rs` | Search benchmark, query log, usage summary. |
 | `scripts/` | Agent usage report script (`agent-usage.py`) and tests. |
 | `src/auth.rs`, `src/deny.rs`, `src/sanitize.rs` | Visibility rules, denylist, text sanitizing. |
 | `src/db.rs`, `src/embed.rs`, `src/chunk.rs` | Schema, embedding, chunking. |

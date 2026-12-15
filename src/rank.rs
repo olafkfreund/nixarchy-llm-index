@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Once};
 use rusqlite::Connection;
 
 use crate::config::Tier;
-use crate::db::{Mode as StoreMode, Store};
+use crate::db::{Mode as StoreMode, Store, VectorSearch};
 use crate::embed::DIM;
 use crate::vecfile;
 
@@ -337,9 +337,11 @@ fn meaning_leg(
     };
     let Some(mapped) = store.vectors(tier) else {
         static FALLBACK: Once = Once::new();
-        FALLBACK.call_once(|| {
-            eprintln!("meaning search: vector side file unavailable, using SQL scan")
-        });
+        if store.vector_search == VectorSearch::Mapped {
+            FALLBACK.call_once(|| {
+                eprintln!("meaning search: vector side file unavailable, using SQL scan")
+            });
+        }
         return run(
             conn,
             &meaning_sql(store.mode, false),
@@ -691,11 +693,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        std::fs::remove_file(path).unwrap();
         let sql = format!("SELECT f.id, c.id, f.abspath, dot_i8(c.vec,:v) AS s FROM chunks c JOIN files f ON f.id=c.file_id
                            WHERE c.vec IS NOT NULL AND {} ORDER BY s DESC LIMIT :pool", eligible(PUB));
         let expected = run(&store.public, &sql, &query, 0, &[(":v", &v)], 4).unwrap();
         assert_eq!(expected.len(), 2);
+        let mut exact = fx.store(PUB);
+        exact.vector_search = VectorSearch::Exact;
+        let _exact_snapshot = exact.begin().unwrap();
+        assert_eq!(
+            meaning_leg(&exact, &exact.public, 0, &query, &v, 4).unwrap(),
+            expected
+        );
+        std::fs::remove_file(path).unwrap();
         assert_eq!(
             meaning_leg(&store, &store.public, 0, &query, &v, 4).unwrap(),
             expected

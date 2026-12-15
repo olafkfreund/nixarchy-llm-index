@@ -44,6 +44,13 @@ pub enum Mode {
     Writer,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VectorSearch {
+    Mapped,
+    MappedQuiet,
+    Exact,
+}
+
 fn open(path: &Path, mode: Mode, private: bool) -> Res<Connection> {
     let conn = if mode == Mode::Writer {
         // 0600 on creation; the state dir itself is 0700.
@@ -131,6 +138,7 @@ pub struct Store {
     pub mode: Mode,
     pub public: Connection,
     pub private: Option<Connection>,
+    pub(crate) vector_search: VectorSearch,
     state: Arc<Mutex<State>>,
     state_dir: PathBuf,
     vecs: Mutex<[Option<Arc<Mapped>>; 2]>,
@@ -193,6 +201,7 @@ impl Store {
             mode,
             public,
             private,
+            vector_search: VectorSearch::Mapped,
             state,
             state_dir: dir.to_owned(),
             vecs: Mutex::default(),
@@ -204,6 +213,9 @@ impl Store {
     }
 
     pub(crate) fn vectors(&self, tier: Tier) -> Option<Arc<Mapped>> {
+        if self.vector_search == VectorSearch::Exact {
+            return None;
+        }
         let name = match tier {
             Tier::Private if self.mode == Mode::PublicOnly => return None,
             Tier::Private => "vec1-private.bin",
