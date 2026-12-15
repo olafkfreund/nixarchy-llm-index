@@ -1906,3 +1906,155 @@ fn symbol_search_before_the_writer_migrated_is_the_generic_error() {
             .0
     );
 }
+
+/// `llm-index --config <fixture> search ARGS...`: (exit code, stdout, stderr).
+fn cli(fx: &Fixture, args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_llm-index"))
+        .arg("--config")
+        .arg(&fx.cfg)
+        .arg("search")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn cli_json_matches_mcp_search() {
+    let fx = symbol_fixture("cli-parity");
+    let mut s = fx.session("public");
+    let cases: Vec<(Value, Vec<&str>)> = vec![
+        (
+            json!({"query": "kittens", "mode": "words"}),
+            vec!["--mode", "words", "kittens"],
+        ),
+        (json!({"query": "kittens cats"}), vec!["kittens", "cats"]),
+        (
+            json!({"query": "kittens", "mode": "meaning"}),
+            vec!["--mode", "meaning", "kittens"],
+        ),
+        (
+            json!({"query": "report", "field": "title"}),
+            vec!["--field", "title", "report"],
+        ),
+        (
+            json!({"query": "cats", "field": "path"}),
+            vec!["--field", "path", "cats"],
+        ),
+        (
+            json!({"query": "Store::open", "field": "symbol"}),
+            vec!["--field", "symbol", "Store::open"],
+        ),
+        (
+            json!({"query": "quarter", "folder": "/home/x/docs"}),
+            vec!["--folder", "/home/x/docs", "quarter"],
+        ),
+        (
+            json!({"query": "quarter", "type": "pdf"}),
+            vec!["--type", "pdf", "quarter"],
+        ),
+        (
+            json!({"query": "kittens", "after": 1, "before": 4_000_000_000_i64}),
+            vec!["--after", "1", "--before", "4000000000", "kittens"],
+        ),
+        (
+            json!({"query": "line", "limit": 3}),
+            vec!["--limit", "3", "line"],
+        ),
+        (
+            json!({"query": "kittens", "detail": true}),
+            vec!["--detail", "kittens"],
+        ),
+    ];
+    let mut with_hits = 0;
+    for (mcp_args, cli_args) in cases {
+        let mut a = cli_args.clone();
+        a.insert(0, "--json");
+        let (err, text) = s.call("search", mcp_args.clone());
+        let (code, out, stderr) = cli(&fx, &a);
+        if err {
+            assert_eq!(
+                (code, out.as_str(), stderr),
+                (1, "", format!("{text}\n")),
+                "{mcp_args}"
+            );
+        } else {
+            with_hits += usize::from(text.contains("\"path\""));
+            assert_eq!((code, out), (0, format!("{text}\n")), "{mcp_args}");
+        }
+    }
+    assert!(with_hits >= 9, "only {with_hits} cases had hits");
+}
+
+#[test]
+fn cli_search_has_no_tier() {
+    let fx = Fixture::new("cli-tier");
+    for bad in [&["--tier", "private", "x"][..], &["--private", "x"]] {
+        let (code, out, _) = cli(&fx, bad);
+        assert_eq!((code, out.as_str()), (2, ""), "{bad:?}");
+    }
+    let (code, help, _) = cli(&fx, &["--help"]);
+    assert_eq!(code, 0);
+    assert!(
+        !help.contains("tier") && !help.contains("private"),
+        "{help}"
+    );
+}
+
+#[test]
+fn cli_search_never_returns_private_paths() {
+    let fx = Fixture::new("cli-private");
+    let (code, out, err) = cli(&fx, &["--mode", "words", "--json", "roadmap"]);
+    assert_eq!((code, out.as_str()), (0, "{\"hits\":[]}\n"), "{err}");
+    for args in [
+        &["--mode", "words", "kittens"][..],
+        &["--detail", "kittens"],
+        &["--json", "kittens"],
+    ] {
+        let (_, out, err) = cli(&fx, args);
+        for leak in [
+            "/home/x/vault",
+            "/home/x/docs/secret",
+            "roadmap",
+            "launch codes",
+        ] {
+            assert!(
+                !out.contains(leak) && !err.contains(leak),
+                "{args:?}: {out}{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cli_search_is_logged_as_its_own_tool() {
+    let fx = Fixture::new("cli-log");
+    let (code, _, err) = cli(&fx, &["--mode", "words", "kittens"]);
+    assert_eq!(code, 0, "{err}");
+    let state = fx.cfg.parent().unwrap().join("state");
+    let log = std::fs::read_to_string(state.join("query-log.jsonl")).unwrap();
+    let rec: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (&rec["tool"], &rec["tier"], &rec["mode"]),
+        (&json!("cli-search"), &json!("public"), &json!("words"))
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_llm-index"))
+        .arg("--config")
+        .arg(&fx.cfg)
+        .args(["usage", "--json"])
+        .output()
+        .unwrap();
+    let usage: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        usage["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["tool"] == "cli-search" && g["calls"] == 1),
+        "{usage}"
+    );
+}
