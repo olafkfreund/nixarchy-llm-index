@@ -1,0 +1,153 @@
+# Symbol lookup set for `llm-index bench` (#23): 30 definitions in 5 public repositories.
+# `expect` is the path of the defining file relative to the repository; a hit counts when it is
+# the first hit. Lines are not pinned: they drift as the repositories change.
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "approx_tokens"
+expect = "src/chunk.rs"
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "denied"
+expect = "src/deny.rs"
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "Store::open"
+expect = "src/db.rs"
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "search_json"
+expect = "src/mcp.rs"
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "flush_vectors"
+expect = "src/index/store.rs"
+
+[[symbol]]
+repo = "nixarchy-llm-index"
+query = "rrf"
+expect = "src/rank.rs"
+
+[[symbol]]
+repo = "AIFactory"
+query = "control_file_path"
+expect = "apps/web-server/server/services/task_control.py"
+
+[[symbol]]
+repo = "AIFactory"
+query = "get_task_resource_usage"
+expect = "apps/web-server/server/routes/tasks_usage.py"
+
+[[symbol]]
+repo = "AIFactory"
+query = "PRDataService"
+expect = "apps/web-server/server/services/pr_data_service.py"
+
+[[symbol]]
+repo = "AIFactory"
+query = "get_complexity"
+expect = "apps/backend/analysis/risk_classifier.py"
+
+[[symbol]]
+repo = "AIFactory"
+query = "_add_repo_flag"
+expect = "apps/backend/runners/github/gh_client.py"
+
+[[symbol]]
+repo = "AIFactory"
+query = "OutputValidator.validate_findings_output"
+expect = "apps/backend/runners/github/sanitize.py"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "insideWorktree"
+expect = "src/policy.ts"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "writeJson"
+expect = "src/backends/claude.ts"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "Stopped"
+expect = "src/runs.ts"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "startBatch"
+expect = "src/runs.ts"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "stopHandle"
+expect = "src/runs.ts"
+
+[[symbol]]
+repo = "agent-mcp"
+query = "RunManager.advise"
+expect = "src/runs.ts"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "checkKind"
+expect = "cmd/siphon/verbs.go"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "hasAny"
+expect = "internal/draft/draft.go"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "CreateChange"
+expect = "internal/servicenow/client.go"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "dropToken"
+expect = "internal/servicenow/client.go"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "Client.bearer"
+expect = "internal/servicenow/client.go"
+
+[[symbol]]
+repo = "MCP-AgentGateway"
+query = "AgentResult"
+expect = "internal/action/agent.go"
+
+[[symbol]]
+repo = "nixarchy"
+query = "serviceCatalogue"
+expect = "modules/apps.nix"
+
+[[symbol]]
+repo = "nixarchy"
+query = "overrideSpec"
+expect = "modules/apps.nix"
+
+[[symbol]]
+repo = "nixarchy"
+query = "secretsInUse"
+expect = "modules/home.nix"
+
+[[symbol]]
+repo = "nixarchy"
+query = "resolvedDefaults"
+expect = "modules/home.nix"
+
+[[symbol]]
+repo = "nixarchy"
+query = "nixSkillsTree"
+expect = "modules/home.nix"
+
+[[symbol]]
+repo = "nixarchy"
+query = "virtualisation.podman"
+expect = "modules/microvm/templates/podman.nix"

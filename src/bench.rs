@@ -121,6 +121,33 @@ struct BenchSummary {
     #[serde(default)]
     first_query_ms: f64,
     rss_anon_kb: Option<u64>,
+    /// `field: symbol` lookups of the embedded set (public runs only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symbol: Option<SymbolSummary>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SymbolSummary {
+    count: usize,
+    skipped: usize,
+    errors: usize,
+    top1: usize,
+    p50_ms: f64,
+    p95_ms: f64,
+    median_bytes: usize,
+    max_bytes: usize,
+}
+
+#[derive(Deserialize)]
+struct SymbolsFile {
+    symbol: Vec<SymbolSpec>,
+}
+
+#[derive(Deserialize)]
+struct SymbolSpec {
+    repo: String,
+    query: String,
+    expect: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -218,7 +245,11 @@ fn run_to_writers(
         apply_recall(&mut results, reference);
     }
 
-    let summary = build_summary(&results, baseline.as_ref(), args.private, first_query_ms);
+    let mut summary = build_summary(&results, baseline.as_ref(), args.private, first_query_ms);
+    if !args.private {
+        let roots = public_roots(config_path);
+        summary.symbol = Some(bench_symbols(&mut core, &roots, args.repeat)?);
+    }
     let report = BenchReport {
         host: hostname(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -501,7 +532,103 @@ fn build_summary(
         errors: total_errors,
         first_query_ms,
         rss_anon_kb: rss_anon_kb(),
+        symbol: None,
     }
+}
+
+fn public_roots(config_path: &Path) -> Vec<PathBuf> {
+    crate::config::load(config_path)
+        .map(|c| {
+            c.roots
+                .into_iter()
+                .filter(|r| r.tier == crate::config::Tier::Public)
+                .map(|r| r.path)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The directory of `repo` under a public root: the root itself, `<root>/<repo>` or
+/// `<root>/<child>/<repo>`.
+fn repo_dir(roots: &[PathBuf], repo: &str) -> Option<PathBuf> {
+    roots.iter().find_map(|root| {
+        if root.file_name().is_some_and(|n| n == repo) {
+            return Some(root.clone());
+        }
+        if root.join(repo).is_dir() {
+            return Some(root.join(repo));
+        }
+        std::fs::read_dir(root)
+            .ok()?
+            .flatten()
+            .map(|e| e.path().join(repo))
+            .find(|p| p.is_dir())
+    })
+}
+
+/// A hit counts when it is in the expected file of that repository.
+fn symbol_hit_ok(path: &str, repo: &str, expect: &str) -> bool {
+    path.ends_with(&format!("/{repo}/{expect}"))
+}
+
+fn bench_symbols(
+    core: &mut Core,
+    roots: &[PathBuf],
+    repeat: usize,
+) -> Result<SymbolSummary, Box<dyn Error>> {
+    let set: SymbolsFile = toml::from_str(include_str!("../bench/symbols.toml"))?;
+    let (mut skipped, mut errors, mut top1) = (0, 0, 0);
+    let mut ms = Vec::new();
+    let mut bytes = Vec::new();
+    for spec in &set.symbol {
+        let Some(dir) = repo_dir(roots, &spec.repo) else {
+            skipped += 1;
+            continue;
+        };
+        let args = || SearchArgs {
+            query: spec.query.clone(),
+            mode: None,
+            field: Some(FieldArg::Symbol),
+            folder: Some(dir.display().to_string()),
+            file_type: None,
+            after: None,
+            before: None,
+            limit: Some(5),
+            detail: None,
+        };
+        let _ = core.search_json(args());
+        let mut last = None;
+        let mut times = Vec::new();
+        for _ in 0..repeat {
+            let t0 = Instant::now();
+            let r = core.search_json(args());
+            times.push(t0.elapsed().as_secs_f64() * 1000.0);
+            last = Some(r);
+        }
+        let Some(Ok((json, _))) = last else {
+            errors += 1;
+            continue;
+        };
+        times.sort_by(f64::total_cmp);
+        ms.push(median_f64(&times));
+        let v: Value = serde_json::from_str(&json)?;
+        let hits = v["hits"].as_array().cloned().unwrap_or_default();
+        bytes.extend(hits.iter().map(|h| h.to_string().len()));
+        let first = hits.first().and_then(|h| h["path"].as_str());
+        top1 += usize::from(first.is_some_and(|p| symbol_hit_ok(p, &spec.repo, &spec.expect)));
+    }
+    ms.sort_by(f64::total_cmp);
+    bytes.sort_unstable();
+    Ok(SymbolSummary {
+        count: set.symbol.len(),
+        skipped,
+        errors,
+        top1,
+        p50_ms: round_ms(percentile_f64(&ms, 50.0)),
+        p95_ms: round_ms(percentile_f64(&ms, 95.0)),
+        median_bytes: bytes.get(bytes.len() / 2).copied().unwrap_or(0),
+        max_bytes: bytes.last().copied().unwrap_or(0),
+    })
 }
 
 fn median_f64(sorted: &[f64]) -> f64 {
@@ -619,6 +746,14 @@ fn write_human(
             out,
             "  {:<8} count={} errors={} p50={:.3}ms p95={:.3}ms median_bytes={}{delta}{recall}",
             mode, m.count, m.errors, m.p50_ms, m.p95_ms, m.median_bytes
+        )?;
+    }
+    if let Some(s) = &report.summary.symbol {
+        writeln!(
+            out,
+            "  symbol   count={} skipped={} errors={} top1={} p50={:.3}ms p95={:.3}ms \
+             median_bytes={} max_bytes={}",
+            s.count, s.skipped, s.errors, s.top1, s.p50_ms, s.p95_ms, s.median_bytes, s.max_bytes
         )?;
     }
     Ok(())
@@ -950,5 +1085,59 @@ text = "alpha.rs"
             assert!(v2["summary"]["modes"][m]["baseline_delta_p50_ms"].is_f64());
             assert!(v2["summary"]["modes"][m]["baseline_delta_p95_ms"].is_f64());
         }
+    }
+
+    #[test]
+    fn symbol_set_has_six_per_repository() {
+        let set: SymbolsFile = toml::from_str(include_str!("../bench/symbols.toml")).unwrap();
+        assert_eq!(set.symbol.len(), 30);
+        let mut per: BTreeMap<&str, usize> = BTreeMap::new();
+        for s in &set.symbol {
+            *per.entry(s.repo.as_str()).or_default() += 1;
+            assert!(
+                !s.expect.starts_with('/'),
+                "relative paths only: {}",
+                s.expect
+            );
+        }
+        assert_eq!(per.len(), 5);
+        assert!(per.values().all(|&n| n == 6), "{per:?}");
+    }
+
+    #[test]
+    fn symbol_hit_matches_repository_and_file() {
+        assert!(symbol_hit_ok(
+            "/src/GitHub/agent-mcp/src/runs.ts",
+            "agent-mcp",
+            "src/runs.ts"
+        ));
+        assert!(!symbol_hit_ok(
+            "/src/GitHub/agent-mcp-2/src/runs.ts",
+            "agent-mcp",
+            "src/runs.ts"
+        ));
+        assert!(!symbol_hit_ok(
+            "/src/GitHub/agent-mcp/lib/runs.ts",
+            "agent-mcp",
+            "src/runs.ts"
+        ));
+    }
+
+    #[test]
+    fn repo_dir_finds_root_child_or_grandchild() {
+        let base =
+            std::env::temp_dir().join(format!("llm-index-bench-repo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("GitHub/alpha")).unwrap();
+        std::fs::create_dir_all(base.join("beta")).unwrap();
+        let roots = vec![base.clone()];
+        assert_eq!(repo_dir(&roots, "alpha"), Some(base.join("GitHub/alpha")));
+        assert_eq!(repo_dir(&roots, "beta"), Some(base.join("beta")));
+        assert_eq!(
+            repo_dir(&[base.join("beta")], "beta"),
+            Some(base.join("beta"))
+        );
+        assert_eq!(repo_dir(&roots, "gamma"), None); // counted as skipped
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
