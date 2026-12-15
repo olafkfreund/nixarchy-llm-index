@@ -14,7 +14,7 @@ use crate::auth::{self, RootStates, Validated, path_hash};
 use crate::config::{self, Config, Tier};
 use crate::db::{Mode, Store};
 use crate::embed::{self, Embedder};
-use crate::proto::{Chunk, Share, ValidationResult};
+use crate::proto::{Chunk, Share, Symbol, ValidationResult};
 use crate::vecfile;
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -40,6 +40,8 @@ struct FileRow {
     blake3: Option<Vec<u8>>,
     state: &'static str,
     reason: Option<String>,
+    /// Set on files the schema-2 migration queued for re-extraction (symbols backfill).
+    reextract: Option<i64>,
 }
 
 struct ChunkRow {
@@ -121,13 +123,14 @@ fn delete_files(c: &Connection, ids: &[i64]) -> Res<()> {
     Ok(())
 }
 
-fn insert_file(c: &Connection, f: &FileRow, chunks: &[ChunkRow]) -> Res<()> {
+fn insert_file(c: &Connection, f: &FileRow, chunks: &[ChunkRow], symbols: &[Symbol]) -> Res<()> {
     c.execute(
-        "INSERT INTO files(root_id, relpath, abspath, title, type, size, mtime_ns, blake3, state, reason)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO files(root_id, relpath, abspath, title, type, size, mtime_ns, blake3, state, reason,
+           reextract)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             f.root_id, f.relpath, f.abspath, f.title, f.ty, f.size, f.mtime_ns, f.blake3, f.state,
-            f.reason
+            f.reason, f.reextract
         ],
     )?;
     if f.state != "ok" {
@@ -152,6 +155,20 @@ fn insert_file(c: &Connection, f: &FileRow, chunks: &[ChunkRow]) -> Res<()> {
             params![c.last_insert_rowid(), ch.text],
         )?;
     }
+    for s in symbols {
+        c.execute(
+            "INSERT INTO symbols(file_id, name, container, start, end, signature)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                fid,
+                s.name,
+                s.container,
+                s.start as i64,
+                s.end as i64,
+                s.signature
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -162,9 +179,12 @@ fn existing(c: &Connection, root: &str, rel: &str) -> Res<Vec<i64>> {
         .collect::<Result<_, _>>()?)
 }
 
-fn read_file(c: &Connection, id: i64) -> Res<(FileRow, Vec<ChunkRow>)> {
+type FileRows = (FileRow, Vec<ChunkRow>, Vec<Symbol>);
+
+fn read_file(c: &Connection, id: i64) -> Res<FileRows> {
     let f = c.query_row(
-        "SELECT root_id, relpath, abspath, title, type, size, mtime_ns, blake3, state, reason
+        "SELECT root_id, relpath, abspath, title, type, size, mtime_ns, blake3, state, reason,
+           reextract
          FROM files WHERE id = ?1",
         [id],
         |r| {
@@ -180,6 +200,7 @@ fn read_file(c: &Connection, id: i64) -> Res<(FileRow, Vec<ChunkRow>)> {
                 blake3: r.get(7)?,
                 state: if state == "ok" { "ok" } else { "failed" },
                 reason: r.get(9)?,
+                reextract: r.get(10)?,
             })
         },
     )?;
@@ -202,7 +223,21 @@ fn read_file(c: &Connection, id: i64) -> Res<(FileRow, Vec<ChunkRow>)> {
             })
         })?
         .collect::<Result<_, _>>()?;
-    Ok((f, chunks))
+    let mut stmt = c.prepare(
+        "SELECT name, container, start, end, signature FROM symbols WHERE file_id = ?1 ORDER BY id",
+    )?;
+    let symbols = stmt
+        .query_map([id], |r| {
+            Ok(Symbol {
+                name: r.get(0)?,
+                container: r.get(1)?,
+                start: r.get::<_, i64>(2)? as usize,
+                end: r.get::<_, i64>(3)? as usize,
+                signature: r.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok((f, chunks, symbols))
 }
 
 impl DbSink {
@@ -248,8 +283,19 @@ impl DbSink {
         for t in TIERS {
             let tx = s.conn(t).unchecked_transaction()?;
             tx.execute(
-                "INSERT INTO meta SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM meta)",
+                "INSERT INTO meta SELECT ?1, 2 WHERE NOT EXISTS (SELECT 1 FROM meta)",
                 [embed::MODEL_REV],
+            )?;
+            // Schema 2 adds symbols: re-extract code once. A marker, not `size = -1`, because
+            // stored sizes are mount-identity evidence (`Sink::indexed_meta`).
+            tx.execute(
+                "UPDATE files SET reextract = 1 WHERE state = 'ok' AND type = 'code'
+                   AND (SELECT coalesce(schema_version, 1) FROM meta) < 2",
+                [],
+            )?;
+            tx.execute(
+                "UPDATE meta SET schema_version = 2 WHERE coalesce(schema_version, 1) < 2",
+                [],
             )?;
             // A new model makes every stored vector wrong: drop them and re-extract files.
             let stale: bool = tx.query_row(
@@ -557,9 +603,9 @@ impl DbSink {
                 return Err("simulated crash after the first commit".into());
             }
             let tx = self.conn(to).unchecked_transaction()?;
-            for (f, chunks) in &rows {
+            for (f, chunks, symbols) in &rows {
                 delete_files(&tx, &existing(&tx, &f.root_id, &f.relpath)?)?;
-                insert_file(&tx, f, chunks)?;
+                insert_file(&tx, f, chunks, symbols)?;
             }
             tx.commit()?;
             self.mark_vectors_dirty(to);
@@ -578,7 +624,7 @@ impl DbSink {
         &self,
         root: &str,
         rel: &str,
-        f: impl FnOnce(&str) -> Option<(FileRow, Vec<Chunk>)>,
+        f: impl FnOnce(&str) -> Option<(FileRow, Vec<Chunk>, Vec<Symbol>)>,
     ) -> Res<()> {
         let Some(r) = self.root(root) else {
             return Ok(());
@@ -599,7 +645,7 @@ impl DbSink {
         let Some(t) = tier else {
             return Ok(()); // denied or excluded: never stored
         };
-        let Some((row, chunks)) = f(&abs) else {
+        let Some((row, chunks, symbols)) = f(&abs) else {
             return Ok(());
         };
         let c = self.conn(t);
@@ -642,7 +688,7 @@ impl DbSink {
                 }
             })
             .collect();
-        insert_file(&tx, &row, &rows)?;
+        insert_file(&tx, &row, &rows, &symbols)?;
         tx.execute(
             "UPDATE roots SET done = coalesce(done, 0) + 1, queued = max(coalesce(queued, 0) - 1, 0) WHERE name = ?1",
             [root],
@@ -804,7 +850,9 @@ impl Sink for DbSink {
         TIERS.iter().find_map(|t| {
             self.conn(*t)
                 .query_row(
-                    "SELECT size, mtime_ns FROM files WHERE root_id = ?1 AND relpath = ?2",
+                    // A file marked for re-extraction looks unknown, so the scan queues it.
+                    "SELECT size, mtime_ns FROM files
+                     WHERE root_id = ?1 AND relpath = ?2 AND reextract IS NULL",
                     params![root, relpath],
                     |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)?)),
                 )
@@ -839,8 +887,9 @@ impl Sink for DbSink {
                 blake3: Some(unhex(&f.blake3)),
                 state: "ok",
                 reason: None,
+                reextract: None,
             };
-            Some((row, f.chunks.clone()))
+            Some((row, f.chunks.clone(), f.symbols.clone()))
         });
         r.map_err(|e| e.to_string())
     }
@@ -865,8 +914,9 @@ impl Sink for DbSink {
                 blake3: None,
                 state: "failed",
                 reason: Some(reason.into()),
+                reextract: None,
             };
-            Some((row, Vec::new()))
+            Some((row, Vec::new(), Vec::new()))
         });
         r.map_err(|e| e.to_string())
     }
@@ -1803,5 +1853,138 @@ mod tests {
             1
         );
         assert_eq!(count(c, "SELECT count(*) FROM chunks"), 1);
+    }
+
+    fn sym(name: &str) -> Symbol {
+        Symbol {
+            name: name.into(),
+            container: None,
+            start: 1,
+            end: 2,
+            signature: format!("fn {name}()"),
+        }
+    }
+
+    fn code(rel: &str, names: &[&str]) -> ExtractedFile {
+        let mut e = extracted(rel, "fn x() {}");
+        e.r#type = "code".into();
+        e.symbols = names.iter().map(|n| sym(n)).collect();
+        e
+    }
+
+    #[test]
+    fn symbols_follow_files() {
+        let mut f = fx("symbols-follow");
+        let n = |s: &DbSink, t| count(s.conn(t), "SELECT count(*) FROM symbols");
+        f.sink.extracted("pub", code("a.rs", &["one"])).unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 1);
+        // re-extraction replaces the file's symbols
+        f.sink
+            .extracted("pub", code("a.rs", &["two", "three"]))
+            .unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 2);
+        // a raw delete, as an older binary without symbol code would run it
+        f.sink.extracted("pub", code("b.rs", &["four"])).unwrap();
+        f.sink
+            .conn(Tier::Public)
+            .execute_batch(
+                "DELETE FROM chunks_fts WHERE rowid IN (SELECT c.id FROM chunks c JOIN files f
+                   ON f.id = c.file_id WHERE f.relpath = 'b.rs');
+                 DELETE FROM chunks WHERE file_id IN (SELECT id FROM files WHERE relpath = 'b.rs');
+                 DELETE FROM files_fts WHERE rowid IN (SELECT id FROM files WHERE relpath = 'b.rs');
+                 DELETE FROM files WHERE relpath = 'b.rs';",
+            )
+            .unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 2);
+        // a tier move carries the symbols
+        f.sink
+            .extracted("moving", code("m.rs", &["moved"]))
+            .unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 3);
+        fs::write(
+            &f.cfg,
+            format!(
+                "state_dir = \"{}\"\n[[root]]\nname = \"pub\"\npath = \"/data/pub\"\ntier = \"public\"\n\
+                 [[root]]\nname = \"moving\"\npath = \"/data/pub/moving\"\ntier = \"private\"\n",
+                f.dir.join("state").display()
+            ),
+        )
+        .unwrap();
+        f.sink.reload(&f.cfg).unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 2);
+        let private: String = f
+            .sink
+            .conn(Tier::Private)
+            .query_row("SELECT name FROM symbols", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(private, "moved");
+        // purge by a new exclusion drops them too
+        fs::write(
+            &f.cfg,
+            format!(
+                "state_dir = \"{}\"\n[[root]]\nname = \"pub\"\npath = \"/data/pub\"\ntier = \"public\"\n\
+                 [exclude]\npaths = [\"/data/pub/a.rs\"]\n",
+                f.dir.join("state").display()
+            ),
+        )
+        .unwrap();
+        f.sink.reload(&f.cfg).unwrap();
+        assert_eq!(n(&f.sink, Tier::Public), 0);
+    }
+
+    #[test]
+    fn version_1_index_reextracts_code_once() {
+        let mut f = fx("symbols-v1");
+        f.sink.extracted("pub", code("a.rs", &[])).unwrap();
+        f.sink.extracted("pub", extracted("b.txt", "b")).unwrap();
+        for t in TIERS {
+            let c = f.sink.conn(t);
+            c.execute("UPDATE meta SET schema_version = 1", []).unwrap();
+            // an index written before the column existed
+            c.execute_batch("ALTER TABLE files DROP COLUMN reextract")
+                .unwrap();
+        }
+        let dir = f.dir.join("state");
+        f.sink = DbSink::open_with(&dir, &f.cfg, None).unwrap();
+        let c = f.sink.conn(Tier::Public);
+        let marked = "SELECT count(*) FROM files WHERE reextract = 1";
+        assert_eq!(count(c, marked), 1);
+        assert_eq!(
+            count(c, "SELECT reextract FROM files WHERE relpath = 'a.rs'"),
+            1
+        );
+        assert_eq!(count(c, "SELECT schema_version FROM meta"), 2);
+        assert_eq!(f.sink.known("pub", "a.rs"), None);
+        assert_eq!(f.sink.known("pub", "b.txt"), Some((5, 7)));
+        // re-extraction clears the mark; a second open marks nothing
+        f.sink.extracted("pub", code("a.rs", &["x"])).unwrap();
+        f.sink = DbSink::open_with(&dir, &f.cfg, None).unwrap();
+        assert_eq!(count(f.sink.conn(Tier::Public), marked), 0);
+        assert_eq!(f.sink.known("pub", "a.rs"), Some((5, 7)));
+    }
+
+    #[test]
+    fn migration_keeps_mount_evidence() {
+        let mut f = fx("symbols-evidence");
+        f.sink.extracted("pub", code("a.rs", &[])).unwrap();
+        f.sink.extracted("pub", extracted("b.txt", "b")).unwrap();
+        let before = f.sink.indexed_meta("pub").unwrap();
+        for t in TIERS {
+            f.sink
+                .conn(t)
+                .execute("UPDATE meta SET schema_version = 1", [])
+                .unwrap();
+        }
+        f.sink = DbSink::open_with(&f.dir.join("state"), &f.cfg, None).unwrap();
+        assert_eq!(f.sink.indexed_meta("pub").unwrap(), before);
+        assert_eq!(before.len(), 2);
+    }
+
+    #[test]
+    fn new_index_starts_at_version_2() {
+        let f = fx("symbols-new");
+        for t in TIERS {
+            assert_eq!(count(f.sink.conn(t), "SELECT schema_version FROM meta"), 2);
+        }
     }
 }
