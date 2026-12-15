@@ -13,7 +13,7 @@ use crate::chunk;
 use crate::config::Tier;
 use crate::deny;
 use crate::extract::{self, ExtractError, Extracted, SegmentKind};
-use crate::proto::Message;
+use crate::proto::{Message, Symbol};
 use crate::sanitize;
 
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -220,21 +220,22 @@ fn extract_with_deadlines(
 
     // Chunk with deadline, sanitize chunk text (dropping empty chunks),
     // compute BLAKE3 of bytes, re-check deadline, and reply Extracted.
-    let mut chunks = match chunk::chunk(&extracted.segments, extracted.file_type, chunk_deadline) {
-        Ok(chunks) => chunks,
-        Err(ExtractError::Timeout) => {
-            return output.send(&Message::Failed {
-                relpath,
-                reason: "timeout".into(),
-            });
-        }
-        Err(err) => {
-            return output.send(&Message::Failed {
-                relpath,
-                reason: err.to_string(),
-            });
-        }
-    };
+    let (mut chunks, mut symbols) =
+        match chunk::chunk_with_symbols(&extracted.segments, extracted.file_type, chunk_deadline) {
+            Ok(result) => result,
+            Err(ExtractError::Timeout) => {
+                return output.send(&Message::Failed {
+                    relpath,
+                    reason: "timeout".into(),
+                });
+            }
+            Err(err) => {
+                return output.send(&Message::Failed {
+                    relpath,
+                    reason: err.to_string(),
+                });
+            }
+        };
 
     if Instant::now() >= chunk_deadline {
         return output.send(&Message::Failed {
@@ -244,6 +245,7 @@ fn extract_with_deadlines(
     }
 
     sanitize::sanitize_chunks(&mut chunks);
+    sanitize_symbols(&mut symbols);
 
     let blake3 = blake3::hash(&bytes).to_hex().to_string();
 
@@ -260,8 +262,25 @@ fn extract_with_deadlines(
         r#type: extracted.file_type.as_str().into(),
         blake3,
         chunks,
-        symbols: Vec::new(),
+        symbols,
     })
+}
+
+pub(crate) fn sanitize_symbols(symbols: &mut Vec<Symbol>) {
+    let bound_name = |name: &str| {
+        let mut label = sanitize::label(name, 200);
+        label.truncate(label.floor_char_boundary(200));
+        label
+    };
+    symbols.retain_mut(|symbol| {
+        symbol.name = bound_name(&symbol.name);
+        if symbol.name.is_empty() {
+            return false;
+        }
+        symbol.container = symbol.container.as_deref().map(bound_name);
+        symbol.signature = sanitize::label(&symbol.signature, 120);
+        true
+    });
 }
 
 fn label_extracted(extracted: &mut Extracted, relpath: &str) {
