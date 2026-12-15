@@ -208,7 +208,10 @@ const STOPWORDS: &[&str] = &[
 ];
 
 fn is_stopword(word: &str) -> bool {
-    let lower = word.to_lowercase();
+    // The FTS tokenizer ignores surrounding punctuation, so `for?` is the word `for`.
+    let lower = word
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
     STOPWORDS.binary_search(&lower.as_str()).is_ok()
 }
 
@@ -354,7 +357,9 @@ fn meaning_leg(
     let signs = vecfile::sign_bits(v).ok_or("expected a 512-byte query vector")?;
     // The bitset only picks candidates: the final query re-checks eligibility in this
     // snapshot, so a stale cached bitset can cost recall but never return a hidden row.
-    let unfiltered = q.folder.is_none()
+    // A writer's own commits do not change its `data_version`, so only readers cache.
+    let unfiltered = store.mode != StoreMode::Writer
+        && q.folder.is_none()
         && q.file_type.is_none()
         && q.after_ns.is_none()
         && q.before_ns.is_none();
@@ -826,6 +831,26 @@ mod tests {
     }
 
     #[test]
+    fn writer_store_never_reuses_a_bitset() {
+        let fx = Fx::new("bits-writer");
+        add(&fx.w.public, "/home/x/a", "", 5);
+        publish(&fx.dir, &fx.w.public, "public");
+        let w = Store::open(&fx.dir, StoreMode::Writer).unwrap();
+        w.set_config(
+            toml::from_str(
+                "state_dir = \"/state\"\n[[root]]\nname=\"h\"\npath=\"/home/x\"\ntier=\"public\"\n",
+            )
+            .unwrap(),
+        );
+        let mut query = q("", SearchMode::Meaning);
+        query.limit = 10;
+        assert_eq!(search(&w, &query, Some(&qv(5))).unwrap().len(), 1);
+        add(&w.public, "/home/x/b", "", 5); // a commit on the searching connection itself
+        publish(&fx.dir, &w.public, "public");
+        assert_eq!(search(&w, &query, Some(&qv(5))).unwrap().len(), 2);
+    }
+
+    #[test]
     fn reader_during_rewrite() {
         let fx = Fx::new("snapshot-rewrite");
         let c = &fx.w.public;
@@ -1002,6 +1027,12 @@ mod tests {
     #[test]
     fn stopwords_sorted_for_binary_search() {
         assert!(STOPWORDS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn stopwords_with_punctuation_dropped() {
+        let (and, _) = fts_expr("nginx for?").unwrap();
+        assert_eq!(and, "\"nginx\"");
     }
 
     #[test]
