@@ -36,6 +36,9 @@ pub struct Args {
     /// Include the private tier and report only timings and counts. Owner only, run locally.
     #[arg(long, conflicts_with_all = ["baseline", "reference"])]
     private: bool,
+    /// Also time each query as a separate `llm-index search` process.
+    #[arg(long, conflicts_with_all = ["private", "exact"])]
+    cli: bool,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +127,17 @@ struct BenchSummary {
     /// `field: symbol` lookups of the embedded set (public runs only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     symbol: Option<SymbolSummary>,
+    /// `--cli`: every `llm-index search` child process, per mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cli: Option<BTreeMap<String, CliModeSummary>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CliModeSummary {
+    count: usize,
+    errors: usize,
+    p50_ms: f64,
+    p95_ms: f64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -249,6 +263,14 @@ fn run_to_writers(
     if !args.private {
         let roots = public_roots(config_path);
         summary.symbol = Some(bench_symbols(&mut core, &roots, args.repeat)?);
+    }
+    if args.cli {
+        summary.cli = Some(bench_cli(
+            config_path,
+            &queries.query,
+            args.repeat,
+            args.detail,
+        ));
     }
     let report = BenchReport {
         host: hostname(),
@@ -533,6 +555,7 @@ fn build_summary(
         first_query_ms,
         rss_anon_kb: rss_anon_kb(),
         symbol: None,
+        cli: None,
     }
 }
 
@@ -638,6 +661,62 @@ fn bench_symbols(
         median_bytes: bytes.get(bytes.len() / 2).copied().unwrap_or(0),
         max_bytes: bytes.last().copied().unwrap_or(0),
     })
+}
+
+/// Every query and mode as `llm-index search --json` child processes: one untimed warm-up,
+/// then `repeat` timed calls, each from spawn to exit.
+fn bench_cli(
+    config_path: &Path,
+    queries: &[QuerySpec],
+    repeat: usize,
+    detail: bool,
+) -> BTreeMap<String, CliModeSummary> {
+    let mut out = BTreeMap::new();
+    for mode in ModeKind::ALL {
+        let mut times = Vec::with_capacity(queries.len() * repeat);
+        for q in queries {
+            let _ = cli_call(config_path, q, mode, detail);
+            times.extend((0..repeat).map(|_| cli_call(config_path, q, mode, detail)));
+        }
+        out.insert(mode.as_str().to_string(), cli_summary(&times));
+    }
+    out
+}
+
+/// Wall time of one successful child, `None` when it could not run or exited non-zero.
+fn cli_call(config_path: &Path, query: &QuerySpec, mode: ModeKind, detail: bool) -> Option<f64> {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(std::env::current_exe().ok()?);
+    cmd.arg("--config")
+        .arg(config_path)
+        .args(["search", "--json", "--mode", mode.as_str()]);
+    if query.group == "path" {
+        cmd.args(["--field", "path"]);
+    }
+    if detail {
+        cmd.arg("--detail");
+    }
+    cmd.arg("--")
+        .arg(&query.text)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let t0 = Instant::now();
+    let out = cmd.spawn().ok()?.wait_with_output().ok()?;
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    out.status.success().then_some(ms)
+}
+
+/// Percentiles over every successful call, not per-query medians; failures count as errors.
+fn cli_summary(times: &[Option<f64>]) -> CliModeSummary {
+    let mut ok: Vec<f64> = times.iter().flatten().copied().collect();
+    ok.sort_by(f64::total_cmp);
+    CliModeSummary {
+        count: times.len(),
+        errors: times.len() - ok.len(),
+        p50_ms: round_ms(percentile_f64(&ok, 50.0)),
+        p95_ms: round_ms(percentile_f64(&ok, 95.0)),
+    }
 }
 
 fn median_f64(sorted: &[f64]) -> f64 {
@@ -765,6 +844,13 @@ fn write_human(
             s.count, s.skipped, s.errors, s.top1, s.p50_ms, s.p95_ms, s.median_bytes, s.max_bytes
         )?;
     }
+    for (mode, c) in report.summary.cli.iter().flatten() {
+        writeln!(
+            out,
+            "  cli {:<8} count={} errors={} p50={:.3}ms p95={:.3}ms",
+            mode, c.count, c.errors, c.p50_ms, c.p95_ms
+        )?;
+    }
     Ok(())
 }
 
@@ -785,7 +871,29 @@ mod tests {
             exact: false,
             reference: None,
             private: false,
+            cli: false,
         }
+    }
+
+    #[test]
+    fn cli_flag_conflicts_with_private_and_exact() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct T {
+            #[command(flatten)]
+            a: Args,
+        }
+        assert!(T::try_parse_from(["t", "--cli"]).is_ok());
+        assert!(T::try_parse_from(["t", "--cli", "--private"]).is_err());
+        assert!(T::try_parse_from(["t", "--cli", "--exact"]).is_err());
+    }
+
+    #[test]
+    fn cli_summary_uses_every_call() {
+        let s = cli_summary(&[Some(40.0), Some(40.0), Some(150.0)]);
+        assert_eq!((s.count, s.errors, s.p50_ms, s.p95_ms), (3, 0, 40.0, 150.0));
+        let s = cli_summary(&[Some(40.0), None]);
+        assert_eq!((s.count, s.errors), (2, 1));
     }
 
     fn test_result(query: &str, mode: &str, paths: &[&str]) -> BenchResult {
