@@ -1,9 +1,10 @@
 //! The coordinator's `Sink` over `db::Store(Writer)`: tier routing, embedding, deletion
 //! rules, purge and validation records. The only code that writes the databases.
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::error::Error;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, params};
@@ -14,6 +15,7 @@ use crate::config::{self, Config, Tier};
 use crate::db::{Mode, Store};
 use crate::embed::{self, Embedder};
 use crate::proto::{Chunk, Share, ValidationResult};
+use crate::vecfile;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -54,6 +56,9 @@ struct ChunkRow {
 
 pub struct DbSink {
     store: Store,
+    state_dir: PathBuf,
+    vec_dirty: Cell<[bool; 2]>,
+    vec_written: Instant,
     embedder: Option<Embedder>,
     config: Config,
     #[cfg(test)]
@@ -228,6 +233,9 @@ impl DbSink {
         store.set_config(config::load(config_path)?);
         let mut s = Self {
             store,
+            state_dir: state_dir.to_owned(),
+            vec_dirty: Cell::new([true; 2]),
+            vec_written: Instant::now(),
             embedder,
             config: config::load(config_path)?,
             #[cfg(test)]
@@ -259,7 +267,53 @@ impl DbSink {
         s.sync_roots()?;
         s.purge()?;
         s.compact();
+        s.flush_vectors(true);
         Ok(s)
+    }
+
+    fn mark_vectors_dirty(&self, tier: Tier) {
+        let mut dirty = self.vec_dirty.get();
+        dirty[tier as usize] = true;
+        self.vec_dirty.set(dirty);
+    }
+
+    fn write_vectors(&self, tier: Tier) -> Res<()> {
+        let tx = self.conn(tier).unchecked_transaction()?;
+        let mut records = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT id, file_id, vec FROM chunks WHERE vec IS NOT NULL ORDER BY id")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                if let Some(bits) = vecfile::sign_bits(row.get_ref(2)?.as_blob()?) {
+                    records.push((row.get(0)?, row.get(1)?, bits));
+                }
+            }
+        }
+        tx.commit()?;
+        let path = self.state_dir.join(format!("vec1-{}.bin", label(tier)));
+        vecfile::write(&path, records.into_iter())?;
+        Ok(())
+    }
+
+    pub fn flush_vectors(&mut self, force: bool) {
+        let mut dirty = self.vec_dirty.get();
+        if !dirty.contains(&true)
+            || (!force && self.vec_written.elapsed() < Duration::from_secs(30))
+        {
+            return;
+        }
+        for tier in TIERS {
+            let flag = &mut dirty[tier as usize];
+            if *flag {
+                match self.write_vectors(tier) {
+                    Ok(()) => *flag = false,
+                    Err(e) => eprintln!("store: publishing {} vectors: {e}", label(tier)),
+                }
+            }
+        }
+        self.vec_dirty.set(dirty);
+        self.vec_written = Instant::now();
     }
 
     /// New config: re-sync the roots tables and drop or move rows it no longer allows.
@@ -444,6 +498,9 @@ impl DbSink {
                 }
             }
             tx.commit()?;
+            if !orphans.is_empty() {
+                self.mark_vectors_dirty(t);
+            }
         }
         Ok(())
     }
@@ -463,6 +520,7 @@ impl DbSink {
                 let tx = c.unchecked_transaction()?;
                 delete_files(&tx, &gone)?;
                 tx.commit()?;
+                self.mark_vectors_dirty(t);
             }
             let other = if t == Tier::Public {
                 Tier::Private
@@ -493,6 +551,7 @@ impl DbSink {
             let tx = self.conn(from).unchecked_transaction()?;
             delete_files(&tx, batch)?;
             tx.commit()?;
+            self.mark_vectors_dirty(from);
             #[cfg(test)]
             if self.abort_after_first_commit {
                 return Err("simulated crash after the first commit".into());
@@ -503,6 +562,7 @@ impl DbSink {
                 insert_file(&tx, f, chunks)?;
             }
             tx.commit()?;
+            self.mark_vectors_dirty(to);
         }
         Ok(())
     }
@@ -533,6 +593,7 @@ impl DbSink {
                 let tx = c.unchecked_transaction()?;
                 delete_files(&tx, &ids)?;
                 tx.commit()?;
+                self.mark_vectors_dirty(other);
             }
         }
         let Some(t) = tier else {
@@ -587,6 +648,7 @@ impl DbSink {
             [root],
         )?;
         tx.commit()?;
+        self.mark_vectors_dirty(t);
         Ok(())
     }
 
@@ -620,6 +682,7 @@ impl DbSink {
                     let tx = c.unchecked_transaction()?;
                     delete_files(&tx, &gone)?;
                     tx.commit()?;
+                    self.mark_vectors_dirty(t);
                 }
             }
         }
@@ -752,6 +815,7 @@ impl Sink for DbSink {
     fn scan_done(&mut self, root: &str, scan: ScanResult) {
         let r = self.apply_scan(root, &scan);
         log(r);
+        self.flush_vectors(true);
     }
 
     fn extracted(&mut self, root: &str, f: ExtractedFile) -> Result<(), String> {
@@ -1160,6 +1224,65 @@ mod tests {
             scan(true, &["keep.txt"], &[("d\u{202e}x", "unsafe_name")]),
         );
         assert_eq!(files(&f.sink, Tier::Public), 1);
+    }
+
+    #[test]
+    fn scan_publishes_vectors_and_deletion_only_scan_removes_them() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut f = fx("vec-scan");
+        for rel in ["keep.txt", "gone.txt", "null.txt", "short.txt"] {
+            f.sink.extracted("pub", extracted(rel, rel)).unwrap();
+        }
+        // The fixture has no model. Seed two valid vectors and one malformed vector.
+        f.sink
+            .conn(Tier::Public)
+            .execute_batch(
+                "UPDATE chunks SET vec = zeroblob(512) WHERE text IN ('keep.txt', 'gone.txt');
+             UPDATE chunks SET vec = zeroblob(1) WHERE text = 'short.txt';",
+            )
+            .unwrap();
+        let keep = count(
+            f.sink.conn(Tier::Public),
+            "SELECT id FROM chunks WHERE text = 'keep.txt'",
+        );
+        let gone = count(
+            f.sink.conn(Tier::Public),
+            "SELECT id FROM chunks WHERE text = 'gone.txt'",
+        );
+        let path = f.dir.join("state/vec1-public.bin");
+        let ids = || {
+            crate::vecfile::Mapped::open(&path)
+                .unwrap()
+                .nearest(&[0; 8], &[u64::MAX], 10)
+        };
+        f.sink.scan_done("pub", scan(false, &[], &[]));
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(ids(), [keep, gone]);
+        f.sink.scan_done("pub", scan(true, &["keep.txt"], &[]));
+        assert_eq!(ids(), [keep]);
+    }
+
+    #[test]
+    fn reopen_republishes_stale_vectors() {
+        let mut f = fx("vec-reopen");
+        let state = f.dir.join("state");
+        let path = state.join("vec1-private.bin");
+        crate::vecfile::write(&path, std::iter::empty()).unwrap();
+        f.sink
+            .extracted("secret", extracted("a.txt", "words"))
+            .unwrap();
+        let c = f.sink.conn(Tier::Private);
+        c.execute("UPDATE chunks SET vec = zeroblob(512)", [])
+            .unwrap();
+        let id = count(c, "SELECT id FROM chunks");
+        drop(f.sink);
+        let _sink = DbSink::open_with(&state, &f.cfg, None).unwrap();
+        let mapped = crate::vecfile::Mapped::open(&path).unwrap();
+        assert_eq!(mapped.nearest(&[0; 8], &[u64::MAX], 10), [id]);
     }
 
     #[test]

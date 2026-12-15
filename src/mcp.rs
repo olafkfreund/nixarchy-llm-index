@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::auth::PUBLIC_CHECKING;
 use crate::config::{self, Config};
-use crate::db::{Mode, Snapshot, Store};
+use crate::db::{Mode, Snapshot, Store, VectorSearch};
 use crate::embed::{self, DIM, Embedder};
 use crate::qlog;
 use crate::rank::{self, Field, Hit, Query, SearchMode};
@@ -146,6 +146,7 @@ type Stamp = (u64, u64, i64, i64, u64);
 
 pub(crate) struct Core {
     public: bool,
+    pub(crate) vector_search: VectorSearch,
     path: PathBuf,
     seen: bool,
     stamp: Option<Stamp>,
@@ -309,8 +310,9 @@ impl Core {
             } else {
                 Mode::Both
             };
-            let s = Store::open(&dir, mode)
+            let mut s = Store::open(&dir, mode)
                 .map_err(|e| Fail::Config(format!("cannot open the index: {e}")))?;
+            s.vector_search = self.vector_search;
             self.store = Some((dir, s));
         }
         if let Some(c) = self.pending.take() {
@@ -877,9 +879,10 @@ impl Core {
         Self::new(config_path, true)
     }
 
-    fn new(config_path: &Path, public: bool) -> Core {
+    pub(crate) fn new(config_path: &Path, public: bool) -> Core {
         Core {
             public,
+            vector_search: VectorSearch::Mapped,
             path: config_path.to_path_buf(),
             seen: false,
             stamp: None,
@@ -961,17 +964,7 @@ mod tests {
             }
         }
         tx.commit().unwrap();
-        let mut core = Core {
-            public: true,
-            path: cfg,
-            seen: false,
-            stamp: None,
-            cfg_err: None,
-            state_dir: None,
-            pending: None,
-            store: None,
-            embedder: None,
-        };
+        let mut core = Core::new(&cfg, true);
         GET_WORK.with(|work| work.set((0, 0)));
         let result = core
             .get(GetArgs {

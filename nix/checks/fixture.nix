@@ -33,7 +33,8 @@ runCommand "llm-index-fixture"
       if llm-index --config $TMPDIR/config.toml status 2>/dev/null | grep -Eq ' ok .*queued/done: 0/[1-9]'; then break; fi
       sleep 1
     done
-    sleep 3
+    # The indexer publishes the vector side files at most every 30 s (#22).
+    sleep 33
     llm-index --config $TMPDIR/config.toml status
     llm-index --config $TMPDIR/config.toml eval-recall --queries ${src}/tests/queries.toml
     python3 -I ${src}/tests/check_fixture.py $(command -v llm-index) $TMPDIR/config.toml $TMPDIR/fx

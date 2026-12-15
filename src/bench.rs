@@ -1,15 +1,42 @@
-//! `bench`: public-tier search latency and ranking stability benchmark.
+//! `bench`: search latency and ranking stability benchmark.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::db::VectorSearch;
 use crate::mcp::{Core, FieldArg, ModeArg, SearchArgs};
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Query file. Defaults to the built-in bench/queries.toml.
+    #[arg(long)]
+    queries: Option<PathBuf>,
+    #[arg(long, default_value_t = 3)]
+    repeat: usize,
+    #[arg(long)]
+    json: bool,
+    /// Compare ranking stability against earlier JSON output.
+    #[arg(long)]
+    baseline: Option<PathBuf>,
+    /// Search with `detail: true` (full passages and titles).
+    #[arg(long)]
+    detail: bool,
+    /// Use the exact SQL scan for meaning search.
+    #[arg(long)]
+    exact: bool,
+    /// Measure recall against earlier JSON output.
+    #[arg(long)]
+    reference: Option<PathBuf>,
+    /// Include the private tier and report only timings and counts. Owner only, run locally.
+    #[arg(long, conflicts_with_all = ["baseline", "reference"])]
+    private: bool,
+}
 
 #[derive(Deserialize)]
 struct QueriesFile {
@@ -74,6 +101,7 @@ struct BenchResult {
     hits: usize,
     top10: Vec<String>,
     error: Option<String>,
+    recall: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline: Option<BaselineResultDelta>,
 }
@@ -90,6 +118,9 @@ struct BenchSummary {
     modes: BTreeMap<String, ModeSummary>,
     total: usize,
     errors: usize,
+    #[serde(default)]
+    first_query_ms: f64,
+    rss_anon_kb: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,51 +130,39 @@ struct ModeSummary {
     p50_ms: f64,
     p95_ms: f64,
     median_bytes: usize,
+    // Public reports retain null for modes without a reference. Private reports omit the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recall: Option<Option<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_delta_p50_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline_delta_p95_ms: Option<f64>,
 }
 
-/// Run the public-tier benchmark and write output to stdout/stderr.
-pub fn run(
-    config_path: &Path,
-    queries_path: Option<&Path>,
-    repeat: usize,
-    json_out: bool,
-    baseline_path: Option<&Path>,
-    detail: bool,
-) -> Result<(), Box<dyn Error>> {
+/// Run the benchmark and write output to stdout/stderr.
+pub fn run(config_path: &Path, args: Args) -> Result<(), Box<dyn Error>> {
     let mut out = std::io::stdout().lock();
     let mut err = std::io::stderr().lock();
-    run_to_writers(
-        config_path,
-        queries_path,
-        repeat,
-        json_out,
-        baseline_path,
-        detail,
-        &mut out,
-        &mut err,
-    )
+    run_to_writers(config_path, &args, &mut out, &mut err).map_err(|error| {
+        if args.private {
+            "private benchmark failed".into()
+        } else {
+            error
+        }
+    })
 }
 
-#[allow(clippy::too_many_arguments)] // internal: CLI flags plus two writers
 fn run_to_writers(
     config_path: &Path,
-    queries_path: Option<&Path>,
-    repeat: usize,
-    json_out: bool,
-    baseline_path: Option<&Path>,
-    detail: bool,
+    args: &Args,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<(), Box<dyn Error>> {
-    if repeat == 0 {
+    if args.repeat == 0 {
         return Err("--repeat must be at least 1".into());
     }
     // The default set is embedded so an installed binary needs no repo checkout.
-    let queries_raw = match queries_path {
+    let queries_raw = match &args.queries {
         Some(p) => std::fs::read_to_string(p)?,
         None => include_str!("../bench/queries.toml").to_string(),
     };
@@ -159,31 +178,47 @@ fn run_to_writers(
             return Err(format!("unknown query group: {}", q.group).into());
         }
     }
-    let baseline: Option<BenchReport> = match baseline_path {
-        Some(p) => Some(serde_json::from_str(&std::fs::read_to_string(p)?)?),
-        None => None,
+    let load_report = |path: &Path| -> Result<BenchReport, Box<dyn Error>> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
     };
+    let baseline = args.baseline.as_deref().map(load_report).transpose()?;
+    let reference = args.reference.as_deref().map(load_report).transpose()?;
 
-    let mut core = Core::open_public(config_path);
+    let mut core = Core::new(config_path, !args.private);
+    core.vector_search = match (args.exact, args.private) {
+        (true, _) => VectorSearch::Exact,
+        (false, true) => VectorSearch::MappedQuiet,
+        (false, false) => VectorSearch::Mapped,
+    };
+    let first = &queries.query[0];
+    let first_args = make_args(
+        &first.text,
+        ModeKind::Hybrid,
+        first.group == "path",
+        args.detail,
+    );
+    let start = Instant::now();
+    let _ = core.search_json(first_args);
+    let first_query_ms = round_ms(start.elapsed().as_secs_f64() * 1000.0);
     let status_raw = core.status().map_err(|e| e.text(true))?;
     let status_val: Value = serde_json::from_str(&status_raw)?;
-    let index = emit_diagnostics(&status_val, err)?;
+    let index = emit_diagnostics(&status_val, err, args.private)?;
 
     let mut results = Vec::with_capacity(queries.query.len() * ModeKind::ALL.len());
     for q in &queries.query {
-        let is_path = q.group == "path";
         for mode in ModeKind::ALL {
-            results.push(bench_one(
-                &mut core, &q.group, &q.text, mode, is_path, repeat, detail,
-            ));
+            results.push(bench_one(&mut core, q, mode, args));
         }
     }
 
     if let Some(ref base) = baseline {
         apply_baseline_deltas(&mut results, base);
     }
+    if let Some(ref reference) = reference {
+        apply_recall(&mut results, reference);
+    }
 
-    let summary = build_summary(&results, baseline.as_ref());
+    let summary = build_summary(&results, baseline.as_ref(), args.private, first_query_ms);
     let report = BenchReport {
         host: hostname(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -192,11 +227,24 @@ fn run_to_writers(
         summary,
     };
 
-    if json_out {
-        serde_json::to_writer_pretty(&mut *out, &report)?;
+    write_report(out, &report, args)
+}
+
+fn write_report(
+    out: &mut dyn Write,
+    report: &BenchReport,
+    args: &Args,
+) -> Result<(), Box<dyn Error>> {
+    if args.json {
+        if args.private {
+            let counts = serde_json::json!({ "index": report.index, "summary": report.summary });
+            serde_json::to_writer_pretty(&mut *out, &counts)?;
+        } else {
+            serde_json::to_writer_pretty(&mut *out, report)?;
+        }
         writeln!(out)?;
     } else {
-        write_human(out, &report)?;
+        write_human(out, report, args.private)?;
     }
     Ok(())
 }
@@ -204,6 +252,7 @@ fn run_to_writers(
 fn emit_diagnostics(
     status_val: &Value,
     err: &mut dyn Write,
+    private: bool,
 ) -> Result<IndexCounts, Box<dyn Error>> {
     let roots = status_val["roots"]
         .as_array()
@@ -220,13 +269,15 @@ fn emit_diagnostics(
         files += rf;
         chunks += rc;
         queued += rq;
-        writeln!(
-            err,
-            "root {name}: {state} (files={rf}, chunks={rc}, queued={rq})"
-        )?;
+        if !private {
+            writeln!(
+                err,
+                "root {name}: {state} (files={rf}, chunks={rc}, queued={rq})"
+            )?;
+        }
     }
     writeln!(err, "queue: {queued}")?;
-    if queued > 0 {
+    if queued > 0 && !private {
         writeln!(
             err,
             "warning: index queue is not empty ({queued} queued); results may reflect an incomplete index"
@@ -249,24 +300,17 @@ fn make_args(query: &str, mode: ModeKind, is_path: bool, detail: bool) -> Search
     }
 }
 
-fn bench_one(
-    core: &mut Core,
-    group: &str,
-    query: &str,
-    mode: ModeKind,
-    is_path: bool,
-    repeat: usize,
-    detail: bool,
-) -> BenchResult {
+fn bench_one(core: &mut Core, query: &QuerySpec, mode: ModeKind, args: &Args) -> BenchResult {
+    let search_args = || make_args(&query.text, mode, query.group == "path", args.detail);
     // 1 warm-up call (not timed).
-    let _ = core.search_json(make_args(query, mode, is_path, detail));
+    let _ = core.search_json(search_args());
 
-    let mut times = Vec::with_capacity(repeat);
+    let mut times = Vec::with_capacity(args.repeat);
     let mut last_ok: Option<(String, usize)> = None;
     let mut first_err: Option<String> = None;
 
-    for _ in 0..repeat {
-        let args = make_args(query, mode, is_path, detail);
+    for _ in 0..args.repeat {
+        let args = search_args();
         let t0 = Instant::now();
         let res = core.search_json(args);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -285,30 +329,36 @@ fn bench_one(
 
     if let (None, Some((json_str, hits))) = (&first_err, last_ok) {
         let bytes = json_str.len();
-        let top10 = extract_top10(&json_str);
+        let top10 = if args.private {
+            Vec::new()
+        } else {
+            extract_top10(&json_str)
+        };
         times.sort_by(f64::total_cmp);
         let ms = round_ms(median_f64(&times));
         BenchResult {
-            group: group.to_string(),
-            query: query.to_string(),
+            group: query.group.clone(),
+            query: query.text.clone(),
             mode: mode.as_str().to_string(),
             ms,
             bytes,
             hits,
             top10,
             error: None,
+            recall: None,
             baseline: None,
         }
     } else {
         BenchResult {
-            group: group.to_string(),
-            query: query.to_string(),
+            group: query.group.clone(),
+            query: query.text.clone(),
             mode: mode.as_str().to_string(),
             ms: 0.0,
             bytes: 0,
             hits: 0,
             top10: Vec::new(),
             error: first_err.or_else(|| Some("unknown error".to_string())),
+            recall: None,
             baseline: None,
         }
     }
@@ -343,10 +393,7 @@ fn apply_baseline_deltas(results: &mut [BenchResult], baseline: &BenchReport) {
         .collect();
     for r in results {
         if let Some(b) = map.get(&(r.group.as_str(), r.query.as_str(), r.mode.as_str())) {
-            // Distinct paths: search returns chunks, so a path can repeat.
-            let b_set: HashSet<&str> = b.top10.iter().map(String::as_str).collect();
-            let r_set: HashSet<&str> = r.top10.iter().map(String::as_str).collect();
-            let overlap = r_set.intersection(&b_set).count();
+            let (overlap, _) = distinct_overlap(&r.top10, &b.top10);
             r.baseline = Some(BaselineResultDelta {
                 delta_ms: round_ms(r.ms - b.ms),
                 top10_identical: r.top10 == b.top10,
@@ -356,7 +403,35 @@ fn apply_baseline_deltas(results: &mut [BenchResult], baseline: &BenchReport) {
     }
 }
 
-fn build_summary(results: &[BenchResult], baseline: Option<&BenchReport>) -> BenchSummary {
+fn distinct_overlap(paths: &[String], reference: &[String]) -> (usize, usize) {
+    // Search returns chunks, so a path can repeat.
+    let paths: HashSet<_> = paths.iter().collect();
+    let reference: HashSet<_> = reference.iter().collect();
+    (paths.intersection(&reference).count(), reference.len())
+}
+
+fn apply_recall(results: &mut [BenchResult], reference: &BenchReport) {
+    let lists: HashMap<_, _> = reference
+        .results
+        .iter()
+        .map(|r| ((r.query.as_str(), r.mode.as_str()), &r.top10))
+        .collect();
+    for result in results {
+        if let Some(paths) = lists.get(&(result.query.as_str(), result.mode.as_str())) {
+            let (shared, distinct) = distinct_overlap(&result.top10, paths);
+            if distinct > 0 {
+                result.recall = Some(shared as f64 / distinct as f64);
+            }
+        }
+    }
+}
+
+fn build_summary(
+    results: &[BenchResult],
+    baseline: Option<&BenchReport>,
+    private: bool,
+    first_query_ms: f64,
+) -> BenchSummary {
     let mut modes = BTreeMap::new();
     let mut total_errors = 0usize;
 
@@ -366,6 +441,13 @@ fn build_summary(results: &[BenchResult], baseline: Option<&BenchReport>) -> Ben
         let count = mode_results.len();
         let errors = mode_results.iter().filter(|r| r.error.is_some()).count();
         total_errors += errors;
+        let recall = (!private).then(|| {
+            let (sum, count) = mode_results
+                .iter()
+                .filter_map(|r| r.recall)
+                .fold((0.0, 0), |(sum, count), value| (sum + value, count + 1));
+            (count > 0).then(|| sum / count as f64)
+        });
 
         let mut ok_ms: Vec<f64> = mode_results
             .iter()
@@ -406,6 +488,7 @@ fn build_summary(results: &[BenchResult], baseline: Option<&BenchReport>) -> Ben
                 p50_ms,
                 p95_ms,
                 median_bytes,
+                recall,
                 baseline_delta_p50_ms,
                 baseline_delta_p95_ms,
             },
@@ -416,6 +499,8 @@ fn build_summary(results: &[BenchResult], baseline: Option<&BenchReport>) -> Ben
         modes,
         total: results.len(),
         errors: total_errors,
+        first_query_ms,
+        rss_anon_kb: rss_anon_kb(),
     }
 }
 
@@ -452,7 +537,18 @@ fn hostname() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn write_human(out: &mut dyn Write, report: &BenchReport) -> Result<(), Box<dyn Error>> {
+fn rss_anon_kb() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("RssAnon:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn write_rows(out: &mut dyn Write, report: &BenchReport) -> Result<(), Box<dyn Error>> {
     writeln!(
         out,
         "llm-index {} on {} (files={}, chunks={})",
@@ -478,23 +574,51 @@ fn write_human(out: &mut dyn Write, report: &BenchReport) -> Result<(), Box<dyn 
                 ),
                 None => String::new(),
             };
+            let recall = r
+                .recall
+                .map_or_else(String::new, |r| format!("  recall={r:.3}"));
             writeln!(
                 out,
-                "{:<10} {:<8} {:>9.3} {:>7} {:>5}  {}{}",
-                r.group, r.mode, r.ms, r.bytes, r.hits, r.query, delta
+                "{:<10} {:<8} {:>9.3} {:>7} {:>5}  {}{delta}{recall}",
+                r.group, r.mode, r.ms, r.bytes, r.hits, r.query
             )?;
         }
     }
+    Ok(())
+}
+
+fn write_human(
+    out: &mut dyn Write,
+    report: &BenchReport,
+    private: bool,
+) -> Result<(), Box<dyn Error>> {
+    if private {
+        writeln!(
+            out,
+            "files={} chunks={}",
+            report.index.files, report.index.chunks
+        )?;
+    } else {
+        write_rows(out, report)?;
+    }
     writeln!(out, "\nsummary:")?;
+    writeln!(out, "  first_query={:.3}ms", report.summary.first_query_ms)?;
+    if let Some(rss) = report.summary.rss_anon_kb {
+        writeln!(out, "  rss_anon_kb={rss}")?;
+    }
     for (mode, m) in &report.summary.modes {
         let delta = match (m.baseline_delta_p50_ms, m.baseline_delta_p95_ms) {
             (Some(d50), Some(d95)) => format!("  delta_p50={d50:+.3}ms delta_p95={d95:+.3}ms"),
             _ => String::new(),
         };
+        let recall = m
+            .recall
+            .flatten()
+            .map_or_else(String::new, |r| format!("  recall={r:.3}"));
         writeln!(
             out,
-            "  {:<8} count={} errors={} p50={:.3}ms p95={:.3}ms median_bytes={}{}",
-            mode, m.count, m.errors, m.p50_ms, m.p95_ms, m.median_bytes, delta
+            "  {:<8} count={} errors={} p50={:.3}ms p95={:.3}ms median_bytes={}{delta}{recall}",
+            mode, m.count, m.errors, m.p50_ms, m.p95_ms, m.median_bytes
         )?;
     }
     Ok(())
@@ -506,6 +630,118 @@ mod tests {
     use crate::auth::path_hash;
     use crate::db::{Mode, Store};
     use crate::embed::DIM;
+
+    fn json_args() -> Args {
+        Args {
+            queries: None,
+            repeat: 2,
+            json: true,
+            baseline: None,
+            detail: false,
+            exact: false,
+            reference: None,
+            private: false,
+        }
+    }
+
+    fn test_result(query: &str, mode: &str, paths: &[&str]) -> BenchResult {
+        BenchResult {
+            group: "path".into(),
+            query: query.into(),
+            mode: mode.into(),
+            ms: 1.0,
+            bytes: 100,
+            hits: paths.len(),
+            top10: paths.iter().map(|path| path_id(path)).collect(),
+            error: None,
+            baseline: None,
+            recall: None,
+        }
+    }
+
+    fn test_report(results: Vec<BenchResult>, private: bool) -> BenchReport {
+        BenchReport {
+            host: "fixture".into(),
+            version: "fixture".into(),
+            index: IndexCounts {
+                files: 2,
+                chunks: 3,
+            },
+            summary: build_summary(&results, None, private, 10.0),
+            results,
+        }
+    }
+
+    #[test]
+    fn bench_recall_matches_query_and_mode_and_counts_distinct_paths() {
+        let reference = test_report(
+            vec![
+                test_result("cat", "meaning", &["a", "a", "b"]),
+                test_result("cat", "hybrid", &["b"]),
+                test_result("dog", "meaning", &["c"]),
+                test_result("fish", "meaning", &[]),
+            ],
+            false,
+        );
+        let mut results = vec![
+            test_result("cat", "meaning", &["a", "a", "c"]),
+            test_result("cat", "hybrid", &["a"]),
+            test_result("dog", "meaning", &["c"]),
+            test_result("fish", "meaning", &["d"]),
+            test_result("bird", "meaning", &["e"]),
+        ];
+        results[0].group = "question".into();
+        apply_recall(&mut results, &reference);
+        assert_eq!(
+            results.iter().map(|r| r.recall).collect::<Vec<_>>(),
+            [Some(0.5), Some(0.0), Some(1.0), None, None]
+        );
+        let summary = build_summary(&results, None, false, 10.0);
+        assert_eq!(summary.modes["meaning"].recall, Some(Some(0.75)));
+        assert_eq!(summary.modes["hybrid"].recall, Some(Some(0.0)));
+        assert_eq!(summary.modes["words"].recall, Some(None));
+        let json = serde_json::to_value(&results).unwrap();
+        assert!(json[3].get("recall").is_some_and(Value::is_null));
+        assert!(json[4].get("recall").is_some_and(Value::is_null));
+    }
+
+    #[test]
+    fn bench_private_output_omits_paths_hashes_and_recall() {
+        let path = "/fixture/private/document.md";
+        let hash = path_id(path);
+        let mut result = test_result(path, "hybrid", &[path]);
+        result.error = Some(format!("cannot read {path} ({hash})"));
+        result.recall = Some(1.0);
+        let report = test_report(vec![result], true);
+        let mut args = json_args();
+        args.private = true;
+        for json in [true, false] {
+            args.json = json;
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            write_report(&mut out, &report, &args).unwrap();
+            let status = serde_json::json!({
+                "roots": [{"name": path, "state": hash, "files": 2, "chunks": 3, "queued": 1}]
+            });
+            emit_diagnostics(&status, &mut err, args.private).unwrap();
+            let stdout = String::from_utf8(out).unwrap();
+            let stderr = String::from_utf8(err).unwrap();
+            for output in [&stdout, &stderr] {
+                for hidden in [path, &hash, "top10", "path", "hash", "recall"] {
+                    assert!(!output.contains(hidden), "{output}");
+                }
+            }
+            if json {
+                let value: Value = serde_json::from_str(&stdout).unwrap();
+                assert_eq!(value["index"]["files"], 2);
+                assert_eq!(value["summary"]["modes"]["hybrid"]["errors"], 1);
+                assert_eq!(value["summary"]["first_query_ms"], 10.0);
+            } else {
+                assert!(stdout.contains("p95="));
+            }
+            assert_eq!(stderr, "queue: 1\n");
+        }
+    }
 
     fn make_bench_fixture(
         name: &str,
@@ -631,17 +867,9 @@ text = "alpha.rs"
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        run_to_writers(
-            &cfg,
-            Some(&queries_path),
-            2,
-            true,
-            None,
-            false,
-            &mut stdout,
-            &mut stderr,
-        )
-        .unwrap();
+        let mut args = json_args();
+        args.queries = Some(queries_path);
+        run_to_writers(&cfg, &args, &mut stdout, &mut stderr).unwrap();
 
         assert!(
             !state.join("private.db").exists(),
@@ -682,6 +910,9 @@ text = "alpha.rs"
 
         assert_eq!(v["summary"]["total"], 12);
         assert!(v["summary"]["errors"].is_u64());
+        assert!(v["summary"]["first_query_ms"].is_f64());
+        let rss = &v["summary"]["rss_anon_kb"];
+        assert!(rss.is_u64() || rss.is_null());
         for m in ["words", "meaning", "hybrid"] {
             let ms = &v["summary"]["modes"][m];
             assert_eq!(ms["count"], 4);
@@ -691,23 +922,16 @@ text = "alpha.rs"
             assert!(ms["median_bytes"].is_u64());
         }
 
-        // Run again with --baseline and verify top10_identical, overlap, and deltas.
+        // Use the same report for the baseline and recall reference.
         let baseline_path = cfg.parent().unwrap().join("baseline.json");
         std::fs::write(&baseline_path, &out_str).unwrap();
 
         let mut stdout2 = Vec::new();
         let mut stderr2 = Vec::new();
-        run_to_writers(
-            &cfg,
-            Some(&queries_path),
-            2,
-            true,
-            Some(&baseline_path),
-            true, // detail run vs compact baseline: same ordered top-10 (#21 G2)
-            &mut stdout2,
-            &mut stderr2,
-        )
-        .unwrap();
+        args.baseline = Some(baseline_path.clone());
+        args.reference = Some(baseline_path);
+        args.detail = true; // detail run vs compact baseline: same ordered top-10 (#21 G2)
+        run_to_writers(&cfg, &args, &mut stdout2, &mut stderr2).unwrap();
 
         assert!(!state.join("private.db").exists());
         let v2: Value = serde_json::from_slice(&stdout2).unwrap();
@@ -716,6 +940,11 @@ text = "alpha.rs"
             assert_eq!(r["baseline"]["top10_identical"], true, "{r}");
             assert_eq!(r["baseline"]["overlap"], top10_len, "{r}");
             assert!(r["baseline"]["delta_ms"].is_f64(), "{r}");
+            if top10_len > 0 {
+                assert_eq!(r["recall"], 1.0, "{r}");
+            } else {
+                assert!(r["recall"].is_null(), "{r}");
+            }
         }
         for m in ["words", "meaning", "hybrid"] {
             assert!(v2["summary"]["modes"][m]["baseline_delta_p50_ms"].is_f64());

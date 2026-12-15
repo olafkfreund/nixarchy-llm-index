@@ -21,13 +21,29 @@ pass `--config /etc/llm-index/<owner>.toml` every time.
 | `index --self-test` | Check the sandbox on this host and exit. |
 | `mcp --tier public\|private` | MCP server on stdio, read-only. `--tier` is required. |
 | `status [--json [--brief]]` | Print the owner's view of the index: every root, then sandbox and database sizes. |
-| `bench [--queries <file>] [--repeat <n>] [--json] [--baseline <file>] [--detail]` | Measure per-mode `p50`/`p95` ms and response bytes over the public index (`--detail`: full hits); never opens `private.db`. |
+| `bench` | Measure per-mode `p50`/`p95` latency and response bytes. See [bench options](#bench-options). |
 | `usage [--days <n>] [--json]` | Summarize `query-log.jsonl`, `.1` and `.2` per `(tool, tier)`; never opens a database. |
 | `--version`, `--help` | Version and help. |
 
 `worker` is internal: `index` starts it for each sandboxed child (`--role`
 `scan`, `extract`, `watch` or `validate`). You never run it yourself. Two more
 subcommands, `paths` and `eval-recall`, are hidden and meant for tests.
+
+### Bench options
+
+| Option | What it does |
+| --- | --- |
+| `--queries <file>` | Use a custom query suite. The built-in suite is the default. |
+| `--repeat <n>` | Time each query and mode `n` times. Defaults to 3. |
+| `--detail` | Benchmark responses with full passages and titles. |
+| `--json` | Emit JSON, including `first_query_ms` for the first search on a fresh core and `rss_anon_kb` for anonymous resident memory at the end, or `null` if unavailable. |
+| `--baseline <file>` | Compare latency, top-10 identity and distinct-path overlap with an earlier JSON report. |
+| `--exact` | Use the exact SQL scan for meaning search, including the meaning leg of hybrid search. |
+| `--reference <file>` | Compare with an earlier JSON report. Recall is the fraction of distinct reference top-10 paths shared with this run for the same query and mode. Missing or empty reference lists yield `null` and are excluded from the mode mean. |
+| `--private` | Include both tiers and print only aggregate timings and counts. For the owner to run locally only. Incompatible with `--baseline` and `--reference`. |
+
+By default the benchmark searches only the public tier. Public JSON includes
+the ordered top-10 path hashes.
 
 ### `status` output
 
@@ -203,6 +219,14 @@ on the kind of passage. `title`, `symbol`, `heading` and `sheet` in `search`
 (`public.db` and `private.db` each rank their own matches, and the two lists
 are merged by rank). If the embedding model cannot be loaded, `meaning`
 mode fails with `meaning search unavailable`; `hybrid` falls back to words.
+
+The indexer writes `vec1-public.bin` and `vec1-private.bin` in the state
+folder. Search servers map the side files read-only. Newly indexed
+chunks can take up to 30 seconds to appear in meaning search. If a side
+file is missing or invalid, meaning search uses the SQL scan and writes
+one line to stderr per process.
+
+> meaning search: vector side file unavailable, using SQL scan
 
 ### `get`
 
