@@ -68,6 +68,7 @@ pub fn run(config_path: &Path, queries: &Path) -> Res<()> {
                     src,
                     file_id: r.get(0)?,
                     chunk_id: Some(r.get(1)?),
+                    symbol_id: None,
                     abspath: r.get(2)?,
                 },
                 r.get::<_, String>(3)?,
