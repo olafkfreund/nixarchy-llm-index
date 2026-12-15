@@ -1966,6 +1966,10 @@ fn cli_json_matches_mcp_search() {
             vec!["--limit", "3", "line"],
         ),
         (
+            json!({"query": "kittens", "after": -1}),
+            vec!["--after", "-1", "kittens"],
+        ),
+        (
             json!({"query": "kittens", "detail": true}),
             vec!["--detail", "kittens"],
         ),
@@ -1987,7 +1991,36 @@ fn cli_json_matches_mcp_search() {
             assert_eq!((code, out), (0, format!("{text}\n")), "{mcp_args}");
         }
     }
-    assert!(with_hits >= 9, "only {with_hits} cases had hits");
+    assert!(with_hits >= 10, "only {with_hits} cases had hits");
+
+    // Each filter, when it excludes everything, must empty both results.
+    let empty: Vec<(Value, Vec<&str>)> = vec![
+        (
+            json!({"query": "kittens", "mode": "words", "folder": "/home/x/none"}),
+            vec!["--folder", "/home/x/none"],
+        ),
+        (
+            json!({"query": "kittens", "mode": "words", "type": "pdf"}),
+            vec!["--type", "pdf"],
+        ),
+        (
+            json!({"query": "kittens", "mode": "words", "after": 4_000_000_000_i64}),
+            vec!["--after", "4000000000"],
+        ),
+        (
+            json!({"query": "kittens", "mode": "words", "before": 1}),
+            vec!["--before", "1"],
+        ),
+    ];
+    for (mcp_args, filter) in empty {
+        let (err, text) = s.call("search", mcp_args.clone());
+        let mut a = vec!["--json", "--mode", "words"];
+        a.extend(filter);
+        a.push("kittens");
+        let (code, out, _) = cli(&fx, &a);
+        assert_eq!((err, text.as_str()), (false, "{\"hits\":[]}"), "{mcp_args}");
+        assert_eq!((code, out.as_str()), (0, "{\"hits\":[]}\n"), "{mcp_args}");
+    }
 }
 
 #[test]

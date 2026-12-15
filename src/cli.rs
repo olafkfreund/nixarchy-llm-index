@@ -45,10 +45,10 @@ pub struct Args {
     #[arg(long = "type")]
     file_type: Option<String>,
     /// Only files modified at or after this Unix time (seconds)
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     after: Option<i64>,
     /// Only files modified at or before this Unix time (seconds)
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     before: Option<i64>,
     /// Hits to return: default 10, at most 50
     #[arg(long)]

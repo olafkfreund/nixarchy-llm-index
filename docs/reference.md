@@ -68,8 +68,10 @@ Output is one line per hit:
 
 `<lines>` is `start-end`, `p<n>` for a PDF page, or `rows start-end [sheet]`.
 With `--detail` the title replaces the snippet and the passage follows,
-indented four spaces. Characters that could drive a terminal (controls,
-bidi and zero-width marks) print as `\u{...}`. `<` and `&` print as
+indented four spaces. MCP sanitizing already removes bidi and
+zero-width marks from document text; any control or such mark left in a
+printed field shows as `\u{...}`, so file content cannot drive the
+terminal. `<` and `&` print as
 `&lt;` and `&amp;`, as in MCP results; in the path `>` also prints as
 `&gt;`. Colour is used only on a terminal and when `NO_COLOR` is unset.
 
