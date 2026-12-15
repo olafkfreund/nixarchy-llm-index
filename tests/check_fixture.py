@@ -32,4 +32,24 @@ a, b = hit["lines"]
 got = call_json(exe, config, "public", "get", {"path": hit["path"], "start": a, "end": b})["text"]
 got = html.unescape(got)
 assert "pub fn compute_checksum" in got and "(b << 16) | a" in got, got
+
+# field "symbol" finds definitions, nested and packed, and its lines read the definition (#23)
+def symbol(query):
+    return search(query, field="symbol")
+
+
+for query, path, first in [
+    ("lookup_entry", "code/registry.rs", "pub fn lookup_entry"),
+    ("Registry::lookup_entry", "code/registry.rs", "pub fn lookup_entry"),
+    ("LOOKUP_ENTRY", "code/registry.rs", "pub fn lookup_entry"),
+    ("beta_helper", "code/registry.rs", "fn beta_helper"),
+    ("Polygon.perimeter_length", "code/shapes.py", "def perimeter_length"),
+]:
+    hits = symbol(query)
+    assert hits and hits[0]["path"].endswith(path), (query, hits)
+    a, b = hits[0]["lines"]
+    got = call_json(exe, config, "public", "get", {"path": hits[0]["path"], "start": a, "end": b})["text"]
+    body = html.unescape(got).split("\n", 1)[1]  # after the <untrusted-document> line
+    assert body.lstrip().startswith(first), (query, got)
+assert not symbol("Other::lookup_entry")
 print("fixture assertions ok")
