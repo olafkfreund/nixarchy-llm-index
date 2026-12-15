@@ -3,14 +3,25 @@
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::hash::Hash;
+use std::sync::{LazyLock, Once};
 
 use rusqlite::Connection;
 
+use crate::config::Tier;
 use crate::db::{Mode as StoreMode, Store};
 use crate::embed::DIM;
+use crate::vecfile;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 const RRF_K: f64 = 60.0;
+const CANDIDATES: usize = 256;
+static CANDIDATE_LIMIT: LazyLock<usize> = LazyLock::new(|| {
+    std::env::var("LLM_INDEX_CANDIDATES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(CANDIDATES)
+});
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum SearchMode {
@@ -298,6 +309,19 @@ fn run(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn meaning_sql(mode: StoreMode, mapped: bool) -> String {
+    let candidates = if mapped {
+        "c.id IN (SELECT value FROM json_each(:ids)) AND "
+    } else {
+        ""
+    };
+    format!(
+        "SELECT f.id, c.id, f.abspath, dot_i8(c.vec, :v) AS s FROM chunks c JOIN files f ON f.id = c.file_id
+         WHERE {candidates}c.vec IS NOT NULL AND {} ORDER BY s DESC LIMIT :pool",
+        eligible(mode)
+    )
+}
+
 fn meaning_leg(
     store: &Store,
     conn: &Connection,
@@ -306,12 +330,55 @@ fn meaning_leg(
     v: &[u8],
     pool: usize,
 ) -> Res<Vec<(Hit, i64)>> {
-    let sql = format!(
-        "SELECT f.id, c.id, f.abspath, dot_i8(c.vec, :v) AS s FROM chunks c JOIN files f ON f.id = c.file_id
-         WHERE c.vec IS NOT NULL AND {} ORDER BY s DESC LIMIT :pool",
+    let tier = if src == 0 {
+        Tier::Public
+    } else {
+        Tier::Private
+    };
+    let Some(mapped) = store.vectors(tier) else {
+        static FALLBACK: Once = Once::new();
+        FALLBACK.call_once(|| {
+            eprintln!("meaning search: vector side file unavailable, using SQL scan")
+        });
+        return run(
+            conn,
+            &meaning_sql(store.mode, false),
+            q,
+            src,
+            &[(":v", &v)],
+            pool,
+        );
+    };
+    let signs = vecfile::sign_bits(v).ok_or("expected a 512-byte query vector")?;
+    let mut bitset = Vec::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT f.id FROM files f WHERE {}",
         eligible(store.mode)
-    );
-    run(conn, &sql, q, src, &[(":v", &v)], pool)
+    ))?;
+    let mut rows = stmt.query(rusqlite::named_params! {
+        ":folder": norm_folder(q.folder)?, ":ty": q.file_type,
+        ":after": q.after_ns, ":before": q.before_ns,
+    })?;
+    while let Some(row) = rows.next()? {
+        let Ok(id) = usize::try_from(row.get::<_, i64>(0)?) else {
+            continue;
+        };
+        let word = id / 64;
+        if word >= bitset.len() {
+            bitset.try_reserve(word + 1 - bitset.len())?;
+            bitset.resize(word + 1, 0);
+        }
+        bitset[word] |= 1 << (id % 64);
+    }
+    let ids = serde_json::to_string(&mapped.nearest(&signs, &bitset, pool.max(*CANDIDATE_LIMIT)))?;
+    run(
+        conn,
+        &meaning_sql(store.mode, true),
+        q,
+        src,
+        &[(":v", &v), (":ids", &ids)],
+        pool,
+    )
 }
 
 /// `fast` ranks inside the full-text index first and filters only its top rows; when that
@@ -572,6 +639,160 @@ mod tests {
     }
 
     const PUB: StoreMode = StoreMode::PublicOnly;
+
+    fn publish(dir: &Path, conn: &Connection, tier: &str) {
+        let mut stmt = conn
+            .prepare("SELECT id, file_id, vec FROM chunks ORDER BY id")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| {
+                let v: Vec<u8> = r.get(2)?;
+                Ok((r.get(0)?, r.get(1)?, crate::vecfile::sign_bits(&v).unwrap()))
+            })
+            .unwrap();
+        crate::vecfile::write(
+            &dir.join(format!("vec1-{tier}.bin")),
+            rows.map(Result::unwrap),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn mapped_rerank_uses_chunk_primary_key() {
+        let fx = Fx::new("mapped-plan");
+        let sql = format!("EXPLAIN QUERY PLAN {}", meaning_sql(PUB, true));
+        let mut stmt = fx.w.public.prepare(&sql).unwrap();
+        let mut rows = stmt.raw_query();
+        let mut details = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            details.push(row.get::<_, String>(3).unwrap());
+        }
+        eprintln!("{}", details.join("\n"));
+        assert!(
+            details
+                .iter()
+                .any(|d| d.contains("SEARCH c USING INTEGER PRIMARY KEY"))
+        );
+    }
+
+    #[test]
+    fn fallback_when_missing() {
+        let fx = Fx::new("fallback-missing");
+        add(&fx.w.public, "/home/x/far", "", 4);
+        add(&fx.w.public, "/home/x/near", "", 5);
+        let store = fx.store(PUB);
+        let _snapshot = store.begin().unwrap();
+        let query = q("", SearchMode::Meaning);
+        let v = vec_of(5);
+        let path = fx.dir.join("vec1-public.bin");
+        crate::vecfile::write(&path, std::iter::empty()).unwrap();
+        assert!(
+            meaning_leg(&store, &store.public, 0, &query, &v, 4)
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::remove_file(path).unwrap();
+        let sql = format!("SELECT f.id, c.id, f.abspath, dot_i8(c.vec,:v) AS s FROM chunks c JOIN files f ON f.id=c.file_id
+                           WHERE c.vec IS NOT NULL AND {} ORDER BY s DESC LIMIT :pool", eligible(PUB));
+        let expected = run(&store.public, &sql, &query, 0, &[(":v", &v)], 4).unwrap();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(
+            meaning_leg(&store, &store.public, 0, &query, &v, 4).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn public_never_opens_private() {
+        let fx = Fx::new("public-side-only");
+        add(&fx.w.public, "/home/x/a", "", 5);
+        let private = fx.dir.join("vec1-private.bin");
+        crate::vecfile::write(&private, std::iter::empty()).unwrap();
+        let store = fx.store(PUB);
+        assert!(store.vectors(crate::config::Tier::Private).is_none());
+        let hits = || search(&store, &q("", SearchMode::Meaning), Some(&qv(5))).unwrap();
+        assert_eq!(hits()[0].abspath, "/home/x/a");
+        std::os::unix::fs::symlink(private, fx.dir.join("vec1-public.bin")).unwrap();
+        assert_eq!(hits()[0].abspath, "/home/x/a");
+    }
+
+    #[test]
+    fn mapped_leg_skips_ineligible() {
+        for (case, path, folder, ty) in [
+            ("hidden", "/home/x/.env", None, None),
+            ("tier", "/home/x/priv/a", None, None),
+            ("folder", "/home/x/out/a", Some("/home/x/in"), None),
+            ("type", "/home/x/in/wrong", None, Some("pdf")),
+        ] {
+            let fx = Fx::new(&format!("mapped-{case}"));
+            let c = &fx.w.public;
+            add(c, path, "", 5);
+            c.execute_batch(
+                "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<299)
+                INSERT INTO chunks(file_id, vec) SELECT file_id, vec FROM chunks, n WHERE id=1",
+            )
+            .unwrap();
+            add(c, "/home/x/in/keep", "", 4);
+            c.execute("UPDATE files SET type='pdf' WHERE id=2", [])
+                .unwrap();
+            publish(&fx.dir, c, "public");
+            let mut query = q("", SearchMode::Meaning);
+            query.folder = folder;
+            query.file_type = ty;
+            let hits = fx.search(PUB, &query, Some(&qv(5))).unwrap();
+            assert_eq!(hits[0].abspath, "/home/x/in/keep", "{case}");
+        }
+    }
+
+    #[test]
+    fn reader_during_rewrite() {
+        let fx = Fx::new("snapshot-rewrite");
+        let c = &fx.w.public;
+        add(c, "/home/x/ok", "", 5);
+        add(c, "/home/x/.env", "", 5);
+        add(c, "/home/x/stable", "", 5);
+        publish(&fx.dir, c, "public");
+        let reader = fx.store(PUB);
+        let (request, next) = std::sync::mpsc::channel();
+        let (done, published) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            for i in 0..50 {
+                next.recv().unwrap();
+                let tx = fx.w.public.unchecked_transaction().unwrap();
+                tx.execute("UPDATE chunks SET file_id=CASE file_id WHEN 1 THEN 2 WHEN 2 THEN 1 ELSE 3 END, vec=?",
+                    [vec_of(4 + i % 2)]).unwrap();
+                tx.commit().unwrap();
+                publish(&fx.dir, &fx.w.public, "public");
+                done.send(()).unwrap();
+            }
+        });
+        let mut query = q("", SearchMode::Meaning);
+        query.limit = 4;
+        let sql = format!(
+            "SELECT dot_i8(c.vec, :v) FROM chunks c JOIN files f ON f.id=c.file_id
+                           WHERE c.id=:cid AND f.id=:fid AND f.abspath=:path AND {}",
+            eligible(PUB)
+        );
+        for _ in 0..50 {
+            let _snapshot = reader.begin().unwrap();
+            request.send(()).unwrap();
+            published.recv().unwrap();
+            let hits = search_in_snapshot(&reader, &query, Some(&qv(5))).unwrap();
+            let scored = meaning_leg(&reader, &reader.public, 0, &query, &vec_of(5), 16).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].abspath, "/home/x/stable");
+            assert_eq!(scored.len(), hits.len());
+            for (hit, score) in scored {
+                assert!(hits.contains(&hit));
+                let expected: i64 = reader.public.query_row(&sql, rusqlite::named_params! {
+                    ":cid": hit.chunk_id, ":fid": hit.file_id, ":path": hit.abspath, ":v": vec_of(5),
+                    ":folder": query.folder, ":ty": query.file_type, ":after": query.after_ns, ":before": query.before_ns,
+                }, |r| r.get(0)).unwrap();
+                assert_eq!(score, expected);
+            }
+        }
+        writer.join().unwrap();
+    }
 
     #[test]
     fn nearest_first_and_filter_before_limit() {

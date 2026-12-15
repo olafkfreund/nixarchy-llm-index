@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::functions::FunctionFlags;
@@ -13,6 +13,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::auth::{self, RootState, RootStates, Validated};
 use crate::config::{Config, Tier};
+use crate::vecfile::Mapped;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -131,6 +132,8 @@ pub struct Store {
     pub public: Connection,
     pub private: Option<Connection>,
     state: Arc<Mutex<State>>,
+    state_dir: PathBuf,
+    vecs: Mutex<[Option<Arc<Mapped>>; 2]>,
 }
 
 /// One read transaction per connection; ends when dropped.
@@ -191,11 +194,39 @@ impl Store {
             public,
             private,
             state,
+            state_dir: dir.to_owned(),
+            vecs: Mutex::default(),
         })
     }
 
     pub fn conns(&self) -> impl Iterator<Item = &Connection> {
         std::iter::once(&self.public).chain(self.private.as_ref())
+    }
+
+    pub(crate) fn vectors(&self, tier: Tier) -> Option<Arc<Mapped>> {
+        let name = match tier {
+            Tier::Private if self.mode == Mode::PublicOnly => return None,
+            Tier::Private => "vec1-private.bin",
+            Tier::Public => "vec1-public.bin",
+        };
+        let path = self.state_dir.join(name);
+        let mut vecs = self.vecs.lock().unwrap();
+        let slot = &mut vecs[tier as usize];
+        let Ok(meta) = path.symlink_metadata() else {
+            *slot = None;
+            return None;
+        };
+        if !meta.is_file() {
+            *slot = None;
+            return None;
+        }
+        if slot
+            .as_ref()
+            .is_none_or(|map| map.id() != (meta.dev(), meta.ino()))
+        {
+            *slot = Mapped::open(&path).map(Arc::new);
+        }
+        slot.clone()
     }
 
     /// The caller's in-memory config; root states and `validated` come from the DBs per call.
