@@ -132,7 +132,12 @@ struct State {
     states: RootStates,
     validated: Validated,
     cache: HashMap<Box<str>, Option<Tier>>,
+    /// Bumped whenever an input of `visible()` changes; keys the eligible-file bitsets.
+    epoch: u64,
 }
+
+/// Eligible file ids of one tier for an unfiltered search: `(data_version, epoch, bits)`.
+pub(crate) type EligibleBits = Option<(i64, u64, Arc<Vec<u64>>)>;
 
 pub struct Store {
     pub mode: Mode,
@@ -142,6 +147,7 @@ pub struct Store {
     state: Arc<Mutex<State>>,
     state_dir: PathBuf,
     vecs: Mutex<[Option<Arc<Mapped>>; 2]>,
+    pub(crate) eligible_bits: Mutex<[EligibleBits; 2]>,
 }
 
 /// One read transaction per connection; ends when dropped.
@@ -205,6 +211,7 @@ impl Store {
             state,
             state_dir: dir.to_owned(),
             vecs: Mutex::default(),
+            eligible_bits: Mutex::default(),
         })
     }
 
@@ -246,6 +253,11 @@ impl Store {
         let mut st = self.state.lock().unwrap();
         st.config = Some(config);
         st.cache.clear();
+        st.epoch += 1;
+    }
+
+    pub(crate) fn visibility_epoch(&self) -> u64 {
+        self.state.lock().unwrap().epoch
     }
 
     pub fn with_config<R>(&self, f: impl FnOnce(&Config) -> R) -> Option<R> {
@@ -257,6 +269,7 @@ impl Store {
         let mut st = self.state.lock().unwrap();
         st.config = None;
         st.cache.clear();
+        st.epoch += 1;
     }
 
     /// Start of every tool call: open a read transaction on each DB, then load `roots`
@@ -292,6 +305,7 @@ impl Store {
         let mut st = self.state.lock().unwrap();
         if st.states != states {
             st.cache.clear();
+            st.epoch += 1;
         }
         st.states = states;
         st.validated = validated;

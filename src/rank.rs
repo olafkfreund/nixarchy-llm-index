@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::hash::Hash;
-use std::sync::{LazyLock, Once};
+use std::sync::{Arc, LazyLock, Once};
 
 use rusqlite::Connection;
 
@@ -352,6 +352,46 @@ fn meaning_leg(
         );
     };
     let signs = vecfile::sign_bits(v).ok_or("expected a 512-byte query vector")?;
+    // The bitset only picks candidates: the final query re-checks eligibility in this
+    // snapshot, so a stale cached bitset can cost recall but never return a hidden row.
+    let unfiltered = q.folder.is_none()
+        && q.file_type.is_none()
+        && q.after_ns.is_none()
+        && q.before_ns.is_none();
+    let bitset = if unfiltered {
+        let key = (
+            conn.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))?,
+            store.visibility_epoch(),
+        );
+        let cached = store.eligible_bits.lock().unwrap()[src as usize]
+            .as_ref()
+            .filter(|(dv, epoch, _)| (*dv, *epoch) == key)
+            .map(|(_, _, bits)| bits.clone());
+        match cached {
+            Some(bits) => bits,
+            None => {
+                let bits = Arc::new(eligible_bitset(store, conn, q)?);
+                store.eligible_bits.lock().unwrap()[src as usize] =
+                    Some((key.0, key.1, bits.clone()));
+                bits
+            }
+        }
+    } else {
+        Arc::new(eligible_bitset(store, conn, q)?)
+    };
+    let ids = serde_json::to_string(&mapped.nearest(&signs, &bitset, pool.max(*CANDIDATE_LIMIT)))?;
+    run(
+        conn,
+        &meaning_sql(store.mode, true),
+        q,
+        src,
+        &[(":v", &v), (":ids", &ids)],
+        pool,
+    )
+}
+
+/// Eligible file ids of one database as a bitset indexed by file id.
+fn eligible_bitset(store: &Store, conn: &Connection, q: &Query) -> Res<Vec<u64>> {
     let mut bitset = Vec::new();
     let mut stmt = conn.prepare(&format!(
         "SELECT f.id FROM files f WHERE {}",
@@ -372,15 +412,7 @@ fn meaning_leg(
         }
         bitset[word] |= 1 << (id % 64);
     }
-    let ids = serde_json::to_string(&mapped.nearest(&signs, &bitset, pool.max(*CANDIDATE_LIMIT)))?;
-    run(
-        conn,
-        &meaning_sql(store.mode, true),
-        q,
-        src,
-        &[(":v", &v), (":ids", &ids)],
-        pool,
-    )
+    Ok(bitset)
 }
 
 /// `fast` ranks inside the full-text index first and filters only its top rows; when that
@@ -414,7 +446,9 @@ fn run_leg<K: Eq + Hash>(
         .into_iter()
         .map(|(h, _)| h)
         .collect();
-    if rows.len() < pool && and_m != or_m {
+    // Any-word matching only when all words find fewer rows than the caller asked for
+    // (`pool` is the limit × 4); ranking ~30k any-word matches is the costly part.
+    if rows.len() < pool.div_ceil(4) && and_m != or_m {
         let mut seen: HashSet<K> = rows.iter().map(key).collect();
         for (hit, _) in ranked(conn, sql, q, src, or_m, pool)? {
             if rows.len() >= pool {
@@ -751,6 +785,44 @@ mod tests {
             let hits = fx.search(PUB, &query, Some(&qv(5))).unwrap();
             assert_eq!(hits[0].abspath, "/home/x/in/keep", "{case}");
         }
+    }
+
+    #[test]
+    fn eligible_bits_cache_follows_writes_and_config() {
+        let fx = Fx::new("bits-cache");
+        add(&fx.w.public, "/home/x/a", "", 5);
+        publish(&fx.dir, &fx.w.public, "public");
+        let reader = fx.store(PUB);
+        let paths = |r: &Store| -> Vec<String> {
+            let mut query = q("", SearchMode::Meaning);
+            query.limit = 10;
+            search(r, &query, Some(&qv(5)))
+                .unwrap()
+                .into_iter()
+                .map(|h| h.abspath)
+                .collect()
+        };
+        assert_eq!(paths(&reader), ["/home/x/a"]);
+        // A file added by another connection is found: data_version refreshes the bitset.
+        add(&fx.w.public, "/home/x/b", "", 5);
+        publish(&fx.dir, &fx.w.public, "public");
+        assert_eq!(paths(&reader).len(), 2);
+        // A config change without any write refreshes it too.
+        reader.set_config(
+            toml::from_str("state_dir = \"/state\"\n[[root]]\nname=\"p\"\npath=\"/home/x/priv\"\ntier=\"private\"\n")
+                .unwrap(),
+        );
+        assert!(paths(&reader).is_empty());
+        // A write while hidden caches an empty bitset; widening the config again, with no
+        // further write, must not reuse it.
+        add(&fx.w.public, "/home/x/c", "", 5);
+        publish(&fx.dir, &fx.w.public, "public");
+        assert!(paths(&reader).is_empty());
+        let original = toml::from_str(
+            "state_dir = \"/state\"\n[[root]]\nname=\"h\"\npath=\"/home/x\"\ntier=\"public\"\n",
+        );
+        reader.set_config(original.unwrap());
+        assert_eq!(paths(&reader).len(), 3);
     }
 
     #[test]
