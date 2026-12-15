@@ -18,6 +18,7 @@ pub mod rank;
 pub mod sanitize;
 pub mod status;
 pub mod usage;
+pub mod vecfile;
 pub mod worker;
 
 /// Store paths baked in at build time by `nix/package.nix`; "unset" outside Nix.
