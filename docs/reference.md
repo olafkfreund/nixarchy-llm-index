@@ -257,7 +257,7 @@ lines.
 | JavaScript | functions, classes, methods, top-level `const f = () => …` |
 | TypeScript, TSX | as JavaScript, plus abstract classes, interfaces, type aliases, enums |
 | C | functions, structs, unions, enums, typedefs |
-| C++ | as C, plus classes and namespaces; `A::b` names split into container and name |
+| C++ | as C, plus classes; a namespace is a container only (`ns::f`), and `A::b` names split into container and name |
 | Java | classes, interfaces, enums, records, methods, constructors |
 | Bash | functions |
 | Nix, TOML, YAML, JSON | keys that define a value; dotted keys split at the last `.` |

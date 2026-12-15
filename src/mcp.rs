@@ -555,15 +555,27 @@ impl Core {
         };
         if detail {
             let mut stmt = conn.prepare(
-                "SELECT text FROM chunks WHERE file_id = ?1 AND end >= ?2 AND start <= ?3
+                "SELECT start, text FROM chunks WHERE file_id = ?1 AND end >= ?2 AND start <= ?3
                  ORDER BY ord",
             )?;
-            let text = stmt
-                .query_map(rusqlite::params![h.file_id, start, end], |r| {
-                    r.get::<_, String>(0)
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-                .join("\n");
+            let mut rows = stmt.query(rusqlite::params![h.file_id, start, end])?;
+            // only the definition's own lines, as `get` maps them: a chunk can hold several
+            let (mut text, mut last) = (String::new(), start - 1);
+            'rows: while let Some(r) = rows.next()? {
+                let (first, chunk): (i64, String) = (r.get(0)?, r.get(1)?);
+                for (i, line) in chunk.lines().enumerate() {
+                    let pos = first + i as i64;
+                    if pos <= last {
+                        continue;
+                    }
+                    if pos > end || text.chars().count() >= PASSAGE_MAX_CHARS {
+                        break 'rows;
+                    }
+                    last = pos;
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
             v["passage"] = wrap(&h.abspath, head(&text, PASSAGE_MAX_CHARS)).into();
         }
         Ok(Some(v))

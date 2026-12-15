@@ -566,9 +566,17 @@ fn repo_dir(roots: &[PathBuf], repo: &str) -> Option<PathBuf> {
     })
 }
 
-/// A hit counts when it is in the expected file of that repository.
-fn symbol_hit_ok(path: &str, repo: &str, expect: &str) -> bool {
-    path.ends_with(&format!("/{repo}/{expect}"))
+/// A hit counts when it is in the expected file and its first line, read from the checkout,
+/// names the symbol. Lines are not pinned in the set: they drift with every commit.
+fn symbol_hit_ok(hit: &Value, dir: &Path, spec: &SymbolSpec) -> bool {
+    let path = hit["path"].as_str().unwrap_or_default();
+    if !path.ends_with(&format!("/{}/{}", spec.repo, spec.expect)) {
+        return false;
+    }
+    let name = crate::rank::parse_symbol(&spec.query).1;
+    let line = hit["lines"][0].as_u64().unwrap_or(0) as usize;
+    std::fs::read_to_string(dir.join(&spec.expect))
+        .is_ok_and(|text| line > 0 && text.lines().nth(line - 1).is_some_and(|l| l.contains(name)))
 }
 
 fn bench_symbols(
@@ -598,14 +606,16 @@ fn bench_symbols(
         };
         let _ = core.search_json(args());
         let mut last = None;
+        let mut failed = false;
         let mut times = Vec::new();
         for _ in 0..repeat {
             let t0 = Instant::now();
             let r = core.search_json(args());
             times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            last = Some(r);
+            failed |= r.is_err();
+            last = r.ok();
         }
-        let Some(Ok((json, _))) = last else {
+        let (Some((json, _)), false) = (last, failed) else {
             errors += 1;
             continue;
         };
@@ -614,8 +624,7 @@ fn bench_symbols(
         let v: Value = serde_json::from_str(&json)?;
         let hits = v["hits"].as_array().cloned().unwrap_or_default();
         bytes.extend(hits.iter().map(|h| h.to_string().len()));
-        let first = hits.first().and_then(|h| h["path"].as_str());
-        top1 += usize::from(first.is_some_and(|p| symbol_hit_ok(p, &spec.repo, &spec.expect)));
+        top1 += usize::from(hits.first().is_some_and(|h| symbol_hit_ok(h, &dir, spec)));
     }
     ms.sort_by(f64::total_cmp);
     bytes.sort_unstable();
@@ -1105,22 +1114,36 @@ text = "alpha.rs"
     }
 
     #[test]
-    fn symbol_hit_matches_repository_and_file() {
-        assert!(symbol_hit_ok(
-            "/src/GitHub/agent-mcp/src/runs.ts",
-            "agent-mcp",
-            "src/runs.ts"
+    fn symbol_hit_checks_file_and_definition_line() {
+        let base = std::env::temp_dir().join(format!("llm-index-bench-hit-{}", std::process::id()));
+        let dir = base.join("agent-mcp");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/runs.ts"),
+            "// x\nclass RunManager {\n  advise() {}\n}\n",
+        )
+        .unwrap();
+        let spec = SymbolSpec {
+            repo: "agent-mcp".into(),
+            query: "RunManager.advise".into(),
+            expect: "src/runs.ts".into(),
+        };
+        let hit = |path: &str, line: u64| serde_json::json!({"path": path, "lines": [line, line]});
+        let p = format!("{}/src/runs.ts", dir.display());
+        assert!(symbol_hit_ok(&hit(&p, 3), &dir, &spec));
+        assert!(!symbol_hit_ok(&hit(&p, 2), &dir, &spec), "wrong definition");
+        assert!(!symbol_hit_ok(&hit(&p, 0), &dir, &spec));
+        assert!(!symbol_hit_ok(
+            &hit("/x/agent-mcp-2/src/runs.ts", 3),
+            &dir,
+            &spec
         ));
         assert!(!symbol_hit_ok(
-            "/src/GitHub/agent-mcp-2/src/runs.ts",
-            "agent-mcp",
-            "src/runs.ts"
+            &hit("/x/agent-mcp/lib/runs.ts", 3),
+            &dir,
+            &spec
         ));
-        assert!(!symbol_hit_ok(
-            "/src/GitHub/agent-mcp/lib/runs.ts",
-            "agent-mcp",
-            "src/runs.ts"
-        ));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

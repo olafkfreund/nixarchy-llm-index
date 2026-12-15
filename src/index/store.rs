@@ -288,15 +288,17 @@ impl DbSink {
             )?;
             // Schema 2 adds symbols: re-extract code once. A marker, not `size = -1`, because
             // stored sizes are mount-identity evidence (`Sink::indexed_meta`).
-            tx.execute(
-                "UPDATE files SET reextract = 1 WHERE state = 'ok' AND type = 'code'
-                   AND (SELECT coalesce(schema_version, 1) FROM meta) < 2",
-                [],
-            )?;
-            tx.execute(
-                "UPDATE meta SET schema_version = 2 WHERE coalesce(schema_version, 1) < 2",
-                [],
-            )?;
+            let version: i64 =
+                tx.query_row("SELECT coalesce(schema_version, 1) FROM meta", [], |r| {
+                    r.get(0)
+                })?;
+            if version < 2 {
+                tx.execute(
+                    "UPDATE files SET reextract = 1 WHERE state = 'ok' AND type = 'code'",
+                    [],
+                )?;
+                tx.execute("UPDATE meta SET schema_version = 2", [])?;
+            }
             // A new model makes every stored vector wrong: drop them and re-extract files.
             let stale: bool = tx.query_row(
                 "SELECT coalesce(model_rev <> ?1, 0) FROM meta",

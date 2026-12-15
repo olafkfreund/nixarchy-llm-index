@@ -1860,7 +1860,12 @@ fn symbol_search_shape_tiers_and_escaping() {
         json!({"query": "Store::open", "field": "symbol", "detail": true}),
     );
     let h = &d["hits"][0];
-    assert!(h["passage"].as_str().unwrap().contains("fn open() {}"));
+    let passage = h["passage"].as_str().unwrap();
+    assert!(passage.contains("fn open() {}"), "{passage}");
+    assert!(
+        !passage.contains("evil"),
+        "only the definition's lines: {passage}"
+    );
     assert!(h["title"].is_string() && h["mtime"].is_number());
 
     let mut p = fx.session("private");

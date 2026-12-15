@@ -337,7 +337,7 @@ fn symbol_list(store: &Store, q: &Query, limit: usize) -> Res<Vec<Hit>> {
             let path: String = r.get(2)?;
             Ok((
                 !r.get::<_, bool>(3)?,
-                path.len(),
+                path.chars().count(), // SQLite's length() counts characters
                 path.clone(),
                 r.get::<_, i64>(4)?,
                 Hit {

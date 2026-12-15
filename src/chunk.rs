@@ -849,7 +849,14 @@ fn collect_symbols(
                 _ => extract_symbol(node, source),
             };
             if let Some(name) = name {
-                let container_name = container.then(|| name.clone());
+                let container_name = container.then(|| match (lang, node.kind()) {
+                    // `impl<T> Trait for crate::m::Store<T>` qualifies as `Store`
+                    ("rust", "impl_item") => {
+                        let base = name.split('<').next().unwrap_or(&name);
+                        base.rsplit("::").next().unwrap_or(base).trim().to_owned()
+                    }
+                    _ => name.clone(),
+                });
                 if definition {
                     let receiver = if lang == "go" && node.kind() == "method_declaration" {
                         go_receiver_name(node, source)
@@ -979,10 +986,12 @@ fn make_symbol(
     separator: Option<&str>,
 ) -> Symbol {
     let mut container = enclosing.map(str::to_owned);
+    // `::f` or `.w` has no container, and `v.` keeps its whole name
     if let Some(separator) = separator
         && let Some((head, tail)) = name.rsplit_once(separator)
+        && !tail.is_empty()
     {
-        if container.is_none() {
+        if container.is_none() && !head.is_empty() {
             container = Some(head.to_owned());
         }
         name = tail.to_owned();
@@ -1001,7 +1010,15 @@ fn make_symbol(
         name,
         container,
         start,
-        end: node.end_position().row + 1,
+        // the last line with text: TOML tables, for one, end after their newline
+        end: {
+            let last = source[..node.end_byte()]
+                .trim_end()
+                .len()
+                .max(node.start_byte() + 1)
+                - 1;
+            line_starts.partition_point(|&s| s <= last)
+        },
         signature,
     }
 }
@@ -1584,6 +1601,35 @@ mod tests {
     }
 
     #[test]
+    fn rust_impl_container_is_the_base_type_name() {
+        assert_symbols(
+            "rust",
+            "impl<T> Trait for Store<T> {\n    fn get(&self) {}\n}\nimpl crate::m::Store {\n    fn put(&self) {}\n}\n",
+            &[
+                ("get", Some("Store"), 2, 2, "fn get(&self) {}"),
+                ("put", Some("Store"), 5, 5, "fn put(&self) {}"),
+            ],
+        );
+    }
+
+    #[test]
+    fn empty_split_parts_are_not_names_or_containers() {
+        assert_symbols(
+            "cpp",
+            "void ::glob() {}\n",
+            &[("glob", None, 1, 1, "void ::glob() {}")],
+        );
+        assert_symbols(
+            "json",
+            "{\n  \".w\": 1,\n  \"v.\": 2\n}\n",
+            &[
+                ("w", None, 2, 2, "\".w\": 1"),
+                ("v.", None, 3, 3, "\"v.\": 2"),
+            ],
+        );
+    }
+
+    #[test]
     fn python_symbols() {
         assert_symbols(
             "python",
@@ -1744,8 +1790,8 @@ mod tests {
             "toml",
             source,
             &[
-                ("foo", Some("services"), 1, 3, "[services.foo]"),
-                ("other", None, 3, 5, "[other]"),
+                ("foo", Some("services"), 1, 2, "[services.foo]"),
+                ("other", None, 3, 4, "[other]"),
             ],
         );
     }
