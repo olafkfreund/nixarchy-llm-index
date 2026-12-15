@@ -314,22 +314,40 @@ fn meaning_leg(
     run(conn, &sql, q, src, &[(":v", &v)], pool)
 }
 
+/// `fast` ranks inside the full-text index first and filters only its top rows; when that
+/// leaves fewer than `pool` rows, `full` (filter, then rank) runs instead, so an eligible
+/// row is never lost to ineligible ones ranked above it.
+fn ranked(
+    conn: &Connection,
+    (fast, full): (&str, Option<&str>),
+    q: &Query,
+    src: u8,
+    m: &str,
+    pool: usize,
+) -> Res<Vec<(Hit, i64)>> {
+    let rows = run(conn, fast, q, src, &[(":m", &m)], pool)?;
+    match full {
+        Some(full) if rows.len() < pool => run(conn, full, q, src, &[(":m", &m)], pool),
+        _ => Ok(rows),
+    }
+}
+
 fn run_leg<K: Eq + Hash>(
     conn: &Connection,
-    sql: &str,
+    sql: (&str, Option<&str>),
     q: &Query,
     src: u8,
     (and_m, or_m): (&str, &str),
     pool: usize,
     key: fn(&Hit) -> K,
 ) -> Res<Vec<Hit>> {
-    let mut rows: Vec<Hit> = run(conn, sql, q, src, &[(":m", &and_m)], pool)?
+    let mut rows: Vec<Hit> = ranked(conn, sql, q, src, and_m, pool)?
         .into_iter()
         .map(|(h, _)| h)
         .collect();
     if rows.len() < pool && and_m != or_m {
         let mut seen: HashSet<K> = rows.iter().map(key).collect();
-        for (hit, _) in run(conn, sql, q, src, &[(":m", &or_m)], pool)? {
+        for (hit, _) in ranked(conn, sql, q, src, or_m, pool)? {
             if rows.len() >= pool {
                 break;
             }
@@ -351,14 +369,21 @@ fn words_list(store: &Store, conn: &Connection, src: u8, q: &Query, pool: usize)
     let elig = eligible(store.mode);
     let mut lists = Vec::new();
     if q.field == Field::Any {
-        let sql = format!(
+        // Ranking ~30k OR matches is cheap; joining and filtering all of them is not.
+        let fast = format!(
+            "SELECT f.id, c.id, f.abspath, 0 FROM (SELECT rowid, bm25(chunks_fts) AS r
+             FROM chunks_fts WHERE chunks_fts MATCH :m ORDER BY r LIMIT :pool * 8) t
+             JOIN chunks c ON c.id = t.rowid JOIN files f ON f.id = c.file_id
+             WHERE {elig} ORDER BY t.r LIMIT :pool"
+        );
+        let full = format!(
             "SELECT f.id, c.id, f.abspath, 0 FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
              JOIN files f ON f.id = c.file_id WHERE chunks_fts MATCH :m AND {elig}
              ORDER BY bm25(chunks_fts) LIMIT :pool"
         );
         lists.push(run_leg(
             conn,
-            &sql,
+            (&fast, Some(&full)),
             q,
             src,
             (&and_expr, &or_expr),
@@ -377,9 +402,15 @@ fn words_list(store: &Store, conn: &Connection, src: u8, q: &Query, pool: usize)
         "SELECT f.id, {FIRST_CHUNK}, f.abspath, 0 FROM files_fts JOIN files f ON f.id = files_fts.rowid
          WHERE files_fts MATCH :m AND {elig} ORDER BY bm25(files_fts) LIMIT :pool"
     );
-    lists.push(run_leg(conn, &sql, q, src, (&and_m, &or_m), pool, |h| {
-        h.file_id
-    })?);
+    lists.push(run_leg(
+        conn,
+        (&sql, None),
+        q,
+        src,
+        (&and_m, &or_m),
+        pool,
+        |h| h.file_id,
+    )?);
     let mut fused = rrf(&lists);
     fused.truncate(pool);
     Ok(fused)
@@ -704,6 +735,33 @@ mod tests {
             fts_expr("\"how to configure\""),
             Some(("\"how to configure\"".into(), "\"how to configure\"".into()))
         );
+    }
+
+    #[test]
+    fn ranked_first_never_loses_an_eligible_row() {
+        // limit 1 -> pool 4 -> the fast query sees the top 32 matches only; 40 stronger
+        // matches outside the folder must not hide the one inside it.
+        let fx = Fx::new("rank_first");
+        for i in 0..40 {
+            add(
+                &fx.w.public,
+                &format!("/home/x/a/{i}.txt"),
+                "gamma gamma gamma",
+                1,
+            );
+        }
+        add(
+            &fx.w.public,
+            "/home/x/b/weak.txt",
+            "gamma and many other words here",
+            1,
+        );
+        let mut query = q("gamma", SearchMode::Words);
+        query.limit = 1;
+        query.folder = Some("/home/x/b");
+        let hits = fx.search(PUB, &query, None).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].abspath, "/home/x/b/weak.txt");
     }
 
     #[test]
