@@ -260,6 +260,7 @@ fn extract_with_deadlines(
         r#type: extracted.file_type.as_str().into(),
         blake3,
         chunks,
+        symbols: Vec::new(),
     })
 }
 

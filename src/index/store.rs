@@ -969,6 +969,7 @@ mod tests {
                 heading_or_symbol: None,
                 text: text.into(),
             }],
+            symbols: vec![],
             size: 5,
             mtime_ns: 7,
         }

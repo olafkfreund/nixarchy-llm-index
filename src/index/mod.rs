@@ -23,7 +23,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_setfl};
 
 use crate::config::{self, Config, parse_duration};
-use crate::proto::{Chunk, Job, Message, Share, ValidationResult};
+use crate::proto::{Chunk, Job, Message, Share, Symbol, ValidationResult};
 use crate::worker;
 use sched::{Allow, Params, RootSpec, Sched};
 use shares::{WorkerId, derive};
@@ -66,6 +66,7 @@ pub struct ExtractedFile {
     pub r#type: String,
     pub blake3: String,
     pub chunks: Vec<Chunk>,
+    pub symbols: Vec<Symbol>,
     pub size: u64,
     pub mtime_ns: i64,
 }
