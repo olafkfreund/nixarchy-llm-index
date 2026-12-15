@@ -1,6 +1,6 @@
 //! Eligibility, the words and meaning legs, and reciprocal-rank fusion.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::hash::Hash;
 
@@ -60,33 +60,188 @@ pub fn rrf<K: Hash + Eq + Clone>(lists: &[Vec<K>]) -> Vec<K> {
     out.into_iter().map(|(k, _)| k.clone()).collect()
 }
 
-/// Quoted phrases stay phrases, other words become quoted tokens; OR-joined so BM25 ranks.
+const STOPWORDS: &[&str] = &[
+    "a",
+    "about",
+    "above",
+    "after",
+    "again",
+    "against",
+    "all",
+    "also",
+    "am",
+    "an",
+    "and",
+    "any",
+    "are",
+    "as",
+    "at",
+    "be",
+    "because",
+    "been",
+    "before",
+    "being",
+    "below",
+    "between",
+    "both",
+    "but",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "doing",
+    "down",
+    "during",
+    "each",
+    "else",
+    "few",
+    "for",
+    "from",
+    "further",
+    "had",
+    "has",
+    "have",
+    "having",
+    "he",
+    "her",
+    "here",
+    "hers",
+    "herself",
+    "him",
+    "himself",
+    "his",
+    "how",
+    "i",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "its",
+    "itself",
+    "just",
+    "may",
+    "me",
+    "might",
+    "more",
+    "most",
+    "must",
+    "my",
+    "myself",
+    "no",
+    "nor",
+    "not",
+    "now",
+    "of",
+    "off",
+    "on",
+    "once",
+    "only",
+    "or",
+    "other",
+    "our",
+    "ours",
+    "ourselves",
+    "out",
+    "over",
+    "own",
+    "same",
+    "shall",
+    "she",
+    "should",
+    "so",
+    "some",
+    "such",
+    "than",
+    "that",
+    "the",
+    "their",
+    "theirs",
+    "them",
+    "themselves",
+    "then",
+    "there",
+    "these",
+    "they",
+    "this",
+    "those",
+    "through",
+    "to",
+    "too",
+    "under",
+    "until",
+    "up",
+    "very",
+    "was",
+    "we",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "while",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "will",
+    "with",
+    "would",
+    "you",
+    "your",
+    "yours",
+    "yourself",
+    "yourselves",
+];
+
+fn is_stopword(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    STOPWORDS.binary_search(&lower.as_str()).is_ok()
+}
+
+/// Quoted phrases stay phrases, other words become quoted tokens; returns `(AND, OR)` forms.
+/// Unquoted stopwords are dropped unless that would leave no terms at all.
 /// Control characters are stripped; an unbalanced quote makes the rest plain words.
-fn fts_expr(text: &str) -> Option<String> {
+fn fts_expr(text: &str) -> Option<(String, String)> {
     let clean: String = text
         .chars()
         .filter(|c| !c.is_control() || c.is_whitespace())
         .collect();
     let parts: Vec<_> = clean.split('"').collect();
-    let mut terms = Vec::new();
+    let mut terms: Vec<(String, bool)> = Vec::new();
     for (i, part) in parts.iter().enumerate() {
         if i % 2 == 1 && i + 1 < parts.len() {
-            terms.push(part.trim().to_string());
+            terms.push((part.trim().to_string(), true));
         } else {
-            terms.extend(part.split_whitespace().map(str::to_string));
+            terms.extend(part.split_whitespace().map(|w| (w.to_string(), false)));
         }
     }
     let terms: Vec<_> = terms
         .into_iter()
-        .filter(|t| t.chars().any(char::is_alphanumeric))
+        .filter(|(t, _)| t.chars().any(char::is_alphanumeric))
         .collect();
-    (!terms.is_empty()).then(|| {
-        terms
-            .iter()
-            .map(|t| format!("\"{t}\""))
-            .collect::<Vec<_>>()
-            .join(" OR ")
-    })
+    if terms.is_empty() {
+        return None;
+    }
+    let non_stop: Vec<&str> = terms
+        .iter()
+        .filter(|(t, quoted)| *quoted || !is_stopword(t))
+        .map(|(t, _)| t.as_str())
+        .collect();
+    let kept: Vec<String> = if non_stop.is_empty() {
+        terms.iter().map(|(t, _)| format!("\"{t}\"")).collect()
+    } else {
+        non_stop.iter().map(|t| format!("\"{t}\"")).collect()
+    };
+    let and_form = kept.join(" AND ");
+    let or_form = if kept.len() == 1 {
+        and_form.clone()
+    } else {
+        kept.join(" OR ")
+    };
+    Some((and_form, or_form))
 }
 
 /// The tier test every query on `f.abspath` carries.
@@ -159,11 +314,38 @@ fn meaning_leg(
     run(conn, &sql, q, src, &[(":v", &v)], pool)
 }
 
+fn run_leg<K: Eq + Hash>(
+    conn: &Connection,
+    sql: &str,
+    q: &Query,
+    src: u8,
+    (and_m, or_m): (&str, &str),
+    pool: usize,
+    key: fn(&Hit) -> K,
+) -> Res<Vec<Hit>> {
+    let mut rows: Vec<Hit> = run(conn, sql, q, src, &[(":m", &and_m)], pool)?
+        .into_iter()
+        .map(|(h, _)| h)
+        .collect();
+    if rows.len() < pool && and_m != or_m {
+        let mut seen: HashSet<K> = rows.iter().map(key).collect();
+        for (hit, _) in run(conn, sql, q, src, &[(":m", &or_m)], pool)? {
+            if rows.len() >= pool {
+                break;
+            }
+            if seen.insert(key(&hit)) {
+                rows.push(hit);
+            }
+        }
+    }
+    Ok(rows)
+}
+
 /// One fused words list for one DB: `chunks_fts` and `files_fts` hits deduplicated by chunk
 /// (a title/path hit maps to the file's first chunk). With `field` title/path only
 /// `files_fts` runs.
 fn words_list(store: &Store, conn: &Connection, src: u8, q: &Query, pool: usize) -> Res<Vec<Hit>> {
-    let Some(expr) = fts_expr(q.text) else {
+    let Some((and_expr, or_expr)) = fts_expr(q.text) else {
         return Ok(vec![]);
     };
     let elig = eligible(store.mode);
@@ -174,23 +356,30 @@ fn words_list(store: &Store, conn: &Connection, src: u8, q: &Query, pool: usize)
              JOIN files f ON f.id = c.file_id WHERE chunks_fts MATCH :m AND {elig}
              ORDER BY bm25(chunks_fts) LIMIT :pool"
         );
-        lists.push(run(conn, &sql, q, src, &[(":m", &expr)], pool)?);
+        lists.push(run_leg(
+            conn,
+            &sql,
+            q,
+            src,
+            (&and_expr, &or_expr),
+            pool,
+            |h| h.chunk_id,
+        )?);
     }
     let col = match q.field {
         Field::Any => "",
         Field::Title => "title : ",
         Field::Path => "path : ",
     };
-    let m = format!("{col}({expr})");
+    let and_m = format!("{col}({and_expr})");
+    let or_m = format!("{col}({or_expr})");
     let sql = format!(
         "SELECT f.id, {FIRST_CHUNK}, f.abspath, 0 FROM files_fts JOIN files f ON f.id = files_fts.rowid
          WHERE files_fts MATCH :m AND {elig} ORDER BY bm25(files_fts) LIMIT :pool"
     );
-    lists.push(run(conn, &sql, q, src, &[(":m", &m)], pool)?);
-    let lists: Vec<Vec<Hit>> = lists
-        .into_iter()
-        .map(|l| l.into_iter().map(|(h, _)| h).collect())
-        .collect();
+    lists.push(run_leg(conn, &sql, q, src, (&and_m, &or_m), pool, |h| {
+        h.file_id
+    })?);
     let mut fused = rrf(&lists);
     fused.truncate(pool);
     Ok(fused)
@@ -456,13 +645,80 @@ mod tests {
 
     #[test]
     fn query_text_is_sanitised() {
-        assert_eq!(fts_expr("a\0b \u{7}c"), Some("\"ab\" OR \"c\"".into()));
-        assert_eq!(fts_expr("x \"y z"), Some("\"x\" OR \"y\" OR \"z\"".into()));
+        assert_eq!(
+            fts_expr("a\0b \u{7}c"),
+            Some(("\"ab\" AND \"c\"".into(), "\"ab\" OR \"c\"".into()))
+        );
+        assert_eq!(
+            fts_expr("x \"y z"),
+            Some((
+                "\"x\" AND \"y\" AND \"z\"".into(),
+                "\"x\" OR \"y\" OR \"z\"".into()
+            ))
+        );
         assert_eq!(
             fts_expr("x \"y z\" w"),
-            Some("\"x\" OR \"y z\" OR \"w\"".into())
+            Some((
+                "\"x\" AND \"y z\" AND \"w\"".into(),
+                "\"x\" OR \"y z\" OR \"w\"".into()
+            ))
         );
         assert_eq!(fts_expr("\0\""), None);
+    }
+
+    #[test]
+    fn stopwords_sorted_for_binary_search() {
+        assert!(STOPWORDS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn stopwords_dropped() {
+        assert_eq!(
+            fts_expr("how to configure nginx"),
+            Some((
+                "\"configure\" AND \"nginx\"".into(),
+                "\"configure\" OR \"nginx\"".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn all_stopwords_kept() {
+        assert_eq!(
+            fts_expr("the who"),
+            Some(("\"the\" AND \"who\"".into(), "\"the\" OR \"who\"".into()))
+        );
+    }
+
+    #[test]
+    fn quoted_phrase_with_stopwords() {
+        assert_eq!(
+            fts_expr("\"the who\" and the"),
+            Some(("\"the who\"".into(), "\"the who\"".into()))
+        );
+    }
+
+    #[test]
+    fn phrase_unchanged() {
+        assert_eq!(
+            fts_expr("\"how to configure\""),
+            Some(("\"how to configure\"".into(), "\"how to configure\"".into()))
+        );
+    }
+
+    #[test]
+    fn and_matches_rank_first() {
+        let fx = Fx::new("and_first");
+        for i in 0..8 {
+            add(&fx.w.public, &format!("/home/x/c{i}.txt"), "alpha", 1);
+        }
+        add(&fx.w.public, "/home/x/both.txt", "alpha beta", 1);
+        add(&fx.w.public, "/home/x/rare.txt", "beta beta beta", 1);
+        let mut query = q("alpha beta", SearchMode::Words);
+        query.limit = 10;
+        let hits = fx.search(PUB, &query, None).unwrap();
+        assert_eq!(hits[0].abspath, "/home/x/both.txt");
+        assert!(hits.iter().any(|h| h.abspath == "/home/x/rare.txt"));
     }
 
     #[test]
