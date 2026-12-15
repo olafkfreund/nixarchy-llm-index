@@ -169,6 +169,10 @@ transport. No other client format is documented here.
 
 ## Tell the agent to use it
 
+Agents that work through a shell (Codex, agy) can also run
+`llm-index search`, the public-tier search as a command; see
+[CLI search](reference.md#cli-search).
+
 Registering the server makes the tools available. The agent snippet tells the
 agent what they are for and how to treat their output. Paste it into the
 client's instruction file:

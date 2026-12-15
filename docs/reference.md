@@ -20,6 +20,7 @@ pass `--config /etc/llm-index/<owner>.toml` every time.
 | `index` | Long-running indexing service. This is what the systemd unit runs. |
 | `index --self-test` | Check the sandbox on this host and exit. |
 | `mcp --tier public\|private` | MCP server on stdio, read-only. `--tier` is required. |
+| `search <query>...` | Search the public tier from a shell. See [CLI search](#cli-search). |
 | `status [--json [--brief]]` | Print the owner's view of the index: every root, then sandbox and database sizes. |
 | `bench` | Measure per-mode `p50`/`p95` latency and response bytes. See [bench options](#bench-options). |
 | `usage [--days <n>] [--json]` | Summarize `query-log.jsonl`, `.1` and `.2` per `(tool, tier)`; never opens a database. |
@@ -41,9 +42,46 @@ subcommands, `paths` and `eval-recall`, are hidden and meant for tests.
 | `--exact` | Use the exact SQL scan for meaning search, including the meaning leg of hybrid search. |
 | `--reference <file>` | Compare with an earlier JSON report. Recall is the fraction of distinct reference top-10 paths shared with this run for the same query and mode. Missing or empty reference lists yield `null` and are excluded from the mode mean. |
 | `--private` | Include both tiers and print only aggregate timings and counts. For the owner to run locally only. Incompatible with `--baseline` and `--reference`. |
+| `--cli` | Also run every query and mode as a separate `llm-index search --json` process and report `count`, `errors`, `p50_ms` and `p95_ms` per mode under `summary.cli`, over every call. Incompatible with `--private` and `--exact`. Each call appends to the query log. |
 
 By default the benchmark searches only the public tier. Public JSON includes
 the ordered top-10 path hashes.
+
+### CLI search
+
+```text
+llm-index search <query>... [--mode hybrid|words|meaning]
+  [--field any|title|path|symbol] [--folder <dir>] [--type <type>]
+  [--after <secs>] [--before <secs>] [--limit <n>] [--detail] [--json]
+```
+
+The MCP [`search`](#search) from a shell, with the same options, defaults
+and results. Several words are joined with spaces; quote a phrase for the
+shell as well, `'"parse config"'`. It searches the **public tier only**:
+there is no option, setting or variable that reaches private roots.
+
+Output is one line per hit:
+
+```text
+<path>:<lines>  [<symbol>]  <snippet>
+```
+
+`<lines>` is `start-end`, `p<n>` for a PDF page, or `rows start-end [sheet]`.
+With `--detail` the title replaces the snippet and the passage follows,
+indented four spaces. Characters that could drive a terminal (controls,
+bidi and zero-width marks) print as `\u{...}`. `<` and `&` print as
+`&lt;` and `&amp;`, as in MCP results; in the path `>` also prints as
+`&gt;`. Colour is used only on a terminal and when `NO_COLOR` is unset.
+
+`--json` prints exactly the text the MCP `search` tool returns.
+
+Each call is a new process. Words mode answers in tens of milliseconds;
+meaning and hybrid load the embedding model's tokenizer and build the
+visibility filter first, about 0.3 s per call on a 40,000-file index.
+Use `--mode words` in loops. Calls are logged as `tool: cli-search`.
+
+Exit 0 on success, also with no hits; 1 when the search fails (the same
+public error texts as MCP, on stderr); 2 for a usage error.
 
 ### `status` output
 
