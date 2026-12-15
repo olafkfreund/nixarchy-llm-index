@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS roots(name TEXT PRIMARY KEY, path TEXT, kind TEXT, sh
   state TEXT, reason TEXT, last_scan INTEGER, queued INTEGER, done INTEGER, skipped_symlinks INTEGER);
 CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, root_id TEXT NOT NULL, relpath TEXT NOT NULL,
   abspath TEXT NOT NULL, title TEXT, type TEXT, size INTEGER, mtime_ns INTEGER, blake3 BLOB,
-  state TEXT, reason TEXT, UNIQUE(root_id, relpath));
+  state TEXT, reason TEXT, reextract INTEGER, UNIQUE(root_id, relpath));
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, ord INTEGER,
   kind TEXT, start INTEGER, end INTEGER, decl_start INTEGER, decl_end INTEGER,
   heading_or_symbol TEXT, text TEXT, vec BLOB);
@@ -31,6 +31,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, tokenize='unicode
 CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(title, path, tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS validated(path_blake3 BLOB PRIMARY KEY, config_error INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(model_rev TEXT, schema_version INTEGER);
+CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL,
+  name TEXT NOT NULL, container TEXT, start INTEGER, end INTEGER, signature TEXT);
+CREATE INDEX IF NOT EXISTS symbols_name ON symbols(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS symbols_file ON symbols(file_id);
+CREATE TRIGGER IF NOT EXISTS symbols_follow_files AFTER DELETE ON files
+  BEGIN DELETE FROM symbols WHERE file_id = old.id; END;
 ";
 const PRIVATE_ONLY: &str =
     "CREATE TABLE IF NOT EXISTS config_errors(path TEXT PRIMARY KEY, reason TEXT);";
@@ -71,6 +77,14 @@ fn open(path: &Path, mode: Mode, private: bool) -> Res<Connection> {
         )?;
         if has_uuid == 0 {
             conn.execute_batch("ALTER TABLE roots ADD COLUMN fs_uuid TEXT")?;
+        }
+        let has_reextract: i64 = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('files') WHERE name = 'reextract'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_reextract == 0 {
+            conn.execute_batch("ALTER TABLE files ADD COLUMN reextract INTEGER")?;
         }
         conn.execute_batch("DROP TABLE IF EXISTS embed_cache")?; // vectors now live in chunks
         if private {

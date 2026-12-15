@@ -179,6 +179,9 @@ client's instruction file:
 | Codex | `AGENTS.md` |
 | Gemini CLI | `GEMINI.md` |
 
+Among other things it tells the agent to answer "where is X defined" with
+`search(query: "X", field: "symbol")` instead of grepping.
+
 The text is the module option `agentInstructions` (read-only), also shipped as
 `share/llm-index/AGENTS.snippet.md` in the package and in the repository as
 `share/AGENTS.snippet.md`. In Nix, for example:

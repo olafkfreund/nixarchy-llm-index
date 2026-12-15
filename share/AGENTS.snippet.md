@@ -10,13 +10,15 @@ Tools (all read-only):
 
 - `search(query, mode?, field?, folder?, type?, after?, before?, limit?, detail?)`:
   `mode` is `hybrid` (default), `words` or `meaning`; `field` is `any`
-  (default), `title` or `path`; `folder` is an absolute path (whole path
-  components); `type` is a file type such as `pdf`, `docx` or `code`;
+  (default), `title`, `path` or `symbol`; `folder` is an absolute path (whole
+  path components); `type` is a file type such as `pdf`, `docx` or `code`;
   `after` / `before` are Unix seconds compared with the file's modification
   time; `limit` defaults to 10, at most 50. Words are whole tokens; use
   `"quotes"` for a phrase. Hits are short (path, location, a ~120-character
   `snippet`); read a hit with `get` using its lines, page, or rows and
-  `sheet`, or pass `detail: true` for full passages and titles.
+  `sheet`, or pass `detail: true` for full passages and titles. To find where
+  a function or type is defined, use `field: "symbol"` with the name or
+  `Type::name`.
 - `get(path, start?, end?, sheet?, offset?)`: read an indexed file by page (PDF),
   row (sheets) or line, up to 20,000 characters of file text per call; when
   `next` is set, pass its `start`, `sheet` and `offset` back to continue.

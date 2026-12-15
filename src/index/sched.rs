@@ -454,6 +454,7 @@ impl<S: Spawner, K: Sink> Sched<S, K> {
                 r#type,
                 blake3,
                 chunks,
+                symbols,
             } => {
                 if let Some(job) = take_job(w, &relpath) {
                     let file = ExtractedFile {
@@ -462,6 +463,7 @@ impl<S: Spawner, K: Sink> Sched<S, K> {
                         r#type,
                         blake3,
                         chunks,
+                        symbols,
                         size: job.size,
                         mtime_ns: job.mtime,
                     };
@@ -2193,6 +2195,7 @@ mod tests {
                 r#type: "text".into(),
                 blake3: "h".into(),
                 chunks: vec![],
+                symbols: vec![],
             }),
             secs(3),
         );
@@ -3005,6 +3008,7 @@ mod tests {
             r#type: "text".into(),
             blake3: "h".into(),
             chunks: vec![],
+            symbols: vec![],
         })
     }
 

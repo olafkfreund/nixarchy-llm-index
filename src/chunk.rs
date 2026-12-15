@@ -5,10 +5,11 @@ use text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
 use tree_sitter::{Language, Node, ParseOptions, ParseState, Parser};
 
 use crate::extract::{ExtractError, FileType, Segment, SegmentKind};
-use crate::proto::Chunk;
+use crate::proto::{Chunk, Symbol};
 
 pub const TARGET_TOKENS: usize = 512;
 const MAX_CHUNK_BYTES: usize = TARGET_TOKENS * 16;
+const MAX_SYMBOLS: usize = 2_000;
 
 /// Approximates token count as whitespace-separated words × 1.3 (with a byte-length floor
 /// for long whitespace-free sequences).
@@ -101,16 +102,25 @@ pub fn chunk<S: AsRef<[Segment]>>(
     file_type: FileType,
     deadline: Instant,
 ) -> Result<Vec<Chunk>, ExtractError> {
+    chunk_with_symbols(segments, file_type, deadline).map(|(chunks, _)| chunks)
+}
+
+pub fn chunk_with_symbols<S: AsRef<[Segment]>>(
+    segments: S,
+    file_type: FileType,
+    deadline: Instant,
+) -> Result<(Vec<Chunk>, Vec<Symbol>), ExtractError> {
     check_deadline(deadline)?;
     let segments = segments.as_ref();
     let mut out = Vec::new();
+    let mut symbols = Vec::new();
 
     match file_type {
         FileType::Code(lang) => {
             for seg in segments {
                 check_deadline(deadline)?;
                 if !seg.text.is_empty() {
-                    chunk_code(&seg.text, lang, deadline, &mut out)?;
+                    chunk_code(&seg.text, lang, deadline, &mut out, &mut symbols)?;
                 }
             }
         }
@@ -152,7 +162,7 @@ pub fn chunk<S: AsRef<[Segment]>>(
     for (idx, c) in out.iter_mut().enumerate() {
         c.ord = idx;
     }
-    Ok(out)
+    Ok((out, symbols))
 }
 
 fn tree_sitter_language(lang: &str) -> Option<Language> {
@@ -289,6 +299,7 @@ fn chunk_code(
     lang: &str,
     deadline: Instant,
     out: &mut Vec<Chunk>,
+    symbols: &mut Vec<Symbol>,
 ) -> Result<(), ExtractError> {
     let line_starts = compute_line_starts(source);
     let total_lines = line_starts.len();
@@ -309,8 +320,19 @@ fn chunk_code(
         return Ok(());
     };
 
-    let any_emitted =
-        collect_declaration_nodes(tree.root_node(), source, &line_starts, deadline, out)?;
+    let root = tree.root_node();
+    let config = matches!(lang, "nix" | "toml" | "yaml" | "json");
+    let any_emitted = collect_declaration_nodes(
+        root,
+        source,
+        &line_starts,
+        deadline,
+        out,
+        config.then_some(&mut *symbols),
+    )?;
+    if !config {
+        collect_symbols(root, source, lang, &line_starts, deadline, symbols)?;
+    }
     drop(tree);
 
     if !any_emitted {
@@ -650,6 +672,7 @@ fn collect_declaration_nodes(
     line_starts: &[usize],
     deadline: Instant,
     out: &mut Vec<Chunk>,
+    mut symbols: Option<&mut Vec<Symbol>>,
 ) -> Result<bool, ExtractError> {
     let total_lines = line_starts.len();
     let mut cursor = root.walk();
@@ -736,13 +759,27 @@ fn collect_declaration_nodes(
                 0
             };
 
-            prev = Some(PendingDecl {
+            let pending = PendingDecl {
                 span_start,
                 end_byte,
                 decl_start,
                 decl_end,
                 symbol,
-            });
+            };
+            if let Some(symbols) = symbols.as_deref_mut()
+                && symbols.len() < MAX_SYMBOLS
+                && let Some(name) = pending.symbol.clone()
+            {
+                symbols.push(make_symbol(
+                    node,
+                    source,
+                    line_starts,
+                    name,
+                    None,
+                    Some("."),
+                ));
+            }
+            prev = Some(pending);
             any_emitted = true;
         }
 
@@ -775,6 +812,214 @@ fn collect_declaration_nodes(
                 return Ok(any_emitted);
             }
         }
+    }
+}
+
+fn collect_symbols(
+    root: Node<'_>,
+    source: &str,
+    lang: &str,
+    line_starts: &[usize],
+    deadline: Instant,
+    symbols: &mut Vec<Symbol>,
+) -> Result<(), ExtractError> {
+    let mut cursor = root.walk();
+    let mut containers = Vec::<(u32, String)>::new();
+    let mut depth = 0;
+    let mut ticks = 0u32;
+    let separator = matches!(lang, "c" | "cpp").then_some("::");
+
+    while symbols.len() < MAX_SYMBOLS {
+        ticks = ticks.wrapping_add(1);
+        if ticks & 0xFFF == 0 {
+            check_deadline(deadline)?;
+        }
+
+        let node = cursor.node();
+        let (definition, container) = if node.is_named() {
+            symbol_kind(lang, node)
+        } else {
+            (false, false)
+        };
+        if definition || container {
+            let name = match (lang, node.kind()) {
+                ("c" | "cpp", "function_definition") => node
+                    .child_by_field_name("declarator")
+                    .and_then(|decl| extract_declarator_symbol(decl, source)),
+                _ => extract_symbol(node, source),
+            };
+            if let Some(name) = name {
+                let container_name = container.then(|| match (lang, node.kind()) {
+                    // `impl<T> Trait for crate::m::Store<T>` qualifies as `Store`
+                    ("rust", "impl_item") => {
+                        let base = name.split('<').next().unwrap_or(&name);
+                        base.rsplit("::").next().unwrap_or(base).trim().to_owned()
+                    }
+                    _ => name.clone(),
+                });
+                if definition {
+                    let receiver = if lang == "go" && node.kind() == "method_declaration" {
+                        go_receiver_name(node, source)
+                    } else {
+                        None
+                    };
+                    let enclosing = receiver
+                        .as_deref()
+                        .or_else(|| containers.last().map(|(_, name)| name.as_str()));
+                    symbols.push(make_symbol(
+                        node,
+                        source,
+                        line_starts,
+                        name,
+                        enclosing,
+                        separator,
+                    ));
+                }
+                if let Some(name) = container_name {
+                    containers.push((depth, name));
+                }
+            }
+        }
+
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            if containers.last().is_some_and(|(at, _)| *at == depth) {
+                containers.pop();
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(());
+            }
+            depth -= 1;
+        }
+    }
+    Ok(())
+}
+
+fn symbol_kind(lang: &str, node: Node<'_>) -> (bool, bool) {
+    match (lang, node.kind()) {
+        ("rust", "trait_item" | "mod_item")
+        | ("python", "class_definition")
+        | ("javascript" | "typescript" | "tsx", "class_declaration")
+        | ("typescript" | "tsx", "abstract_class_declaration")
+        | (
+            "java",
+            "class_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "record_declaration",
+        ) => (true, true),
+        ("rust", "impl_item") | ("cpp", "namespace_definition") => (false, true),
+        ("cpp", "class_specifier") => (has_named_body(node), true),
+        ("c" | "cpp", "struct_specifier" | "union_specifier" | "enum_specifier") => {
+            (has_named_body(node), false)
+        }
+        (
+            "rust",
+            "function_item" | "struct_item" | "enum_item" | "union_item" | "type_item"
+            | "const_item" | "static_item" | "macro_definition",
+        )
+        | ("python" | "bash" | "c" | "cpp", "function_definition")
+        | ("c" | "cpp", "type_definition")
+        | ("go", "function_declaration" | "method_declaration" | "type_spec")
+        | (
+            "javascript" | "typescript" | "tsx",
+            "function_declaration" | "generator_function_declaration" | "method_definition",
+        )
+        | (
+            "typescript" | "tsx",
+            "interface_declaration" | "type_alias_declaration" | "enum_declaration",
+        )
+        | ("java", "method_declaration" | "constructor_declaration") => (true, false),
+        ("javascript" | "typescript" | "tsx", "variable_declarator") => {
+            let top_level = node
+                .parent()
+                .and_then(|decl| decl.parent())
+                .is_some_and(|parent| {
+                    parent.kind() == "program"
+                        || (parent.kind() == "export_statement"
+                            && parent.parent().is_some_and(|root| root.kind() == "program"))
+                });
+            let function_value = node.child_by_field_name("value").is_some_and(|value| {
+                matches!(value.kind(), "arrow_function" | "function_expression")
+            });
+            (top_level && function_value, false)
+        }
+        _ => (false, false),
+    }
+}
+
+fn has_named_body(node: Node<'_>) -> bool {
+    node.child_by_field_name("name").is_some() && node.child_by_field_name("body").is_some()
+}
+
+fn go_receiver_name(node: Node<'_>, source: &str) -> Option<String> {
+    let receiver = node.child_by_field_name("receiver")?;
+    let mut cursor = receiver.walk();
+    let mut parameter_type = receiver
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "parameter_declaration")?
+        .child_by_field_name("type")?;
+    if parameter_type.kind() == "pointer_type" {
+        let mut cursor = parameter_type.walk();
+        parameter_type = parameter_type
+            .named_children(&mut cursor)
+            .find(|child| !child.is_extra())?;
+    }
+    if parameter_type.kind() == "generic_type" {
+        parameter_type = parameter_type.child_by_field_name("type")?;
+    }
+    clean_symbol_text(parameter_type, source)
+}
+
+fn make_symbol(
+    node: Node<'_>,
+    source: &str,
+    line_starts: &[usize],
+    mut name: String,
+    enclosing: Option<&str>,
+    separator: Option<&str>,
+) -> Symbol {
+    let mut container = enclosing.map(str::to_owned);
+    // `::f` or `.w` has no container, and `v.` keeps its whole name
+    if let Some(separator) = separator
+        && let Some((head, tail)) = name.rsplit_once(separator)
+        && !tail.is_empty()
+    {
+        if container.is_none() && !head.is_empty() {
+            container = Some(head.to_owned());
+        }
+        name = tail.to_owned();
+    }
+
+    let start = node.start_position().row + 1;
+    let first_line_end = line_starts.get(start).copied().unwrap_or(source.len());
+    let first_line = &source[node.start_byte()..node.end_byte().min(first_line_end)];
+    let signature = first_line
+        .split_whitespace()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1)
+        .take(120)
+        .collect();
+    Symbol {
+        name,
+        container,
+        start,
+        // the last line with text: TOML tables, for one, end after their newline
+        end: {
+            let last = source[..node.end_byte()]
+                .trim_end()
+                .len()
+                .max(node.start_byte() + 1)
+                - 1;
+            line_starts.partition_point(|&s| s <= last)
+        },
+        signature,
     }
 }
 
@@ -1311,6 +1556,337 @@ mod tests {
 
     fn far_deadline() -> Instant {
         Instant::now() + Duration::from_secs(30)
+    }
+
+    fn code_symbols(lang: &'static str, source: &str) -> (Vec<Chunk>, Vec<Symbol>) {
+        let extracted =
+            extract::code::extract("sample", lang, source, Limits::default().max_text_bytes)
+                .unwrap();
+        chunk_with_symbols(extracted.segments, extracted.file_type, far_deadline()).unwrap()
+    }
+
+    fn assert_symbols(
+        lang: &'static str,
+        source: &str,
+        expected: &[(&str, Option<&str>, usize, usize, &str)],
+    ) {
+        let (_, symbols) = code_symbols(lang, source);
+        let rows: Vec<_> = symbols
+            .iter()
+            .map(|s| {
+                (
+                    s.name.as_str(),
+                    s.container.as_deref(),
+                    s.start,
+                    s.end,
+                    s.signature.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn rust_symbols_include_nested_methods() {
+        assert_symbols(
+            "rust",
+            "mod outer {\n    struct Store;\n    impl Trait for Store {\n        fn  lookup(&self) {\n        }\n    }\n}\nfn free() {}\n",
+            &[
+                ("outer", None, 1, 7, "mod outer {"),
+                ("Store", Some("outer"), 2, 2, "struct Store;"),
+                ("lookup", Some("Store"), 4, 5, "fn lookup(&self) {"),
+                ("free", None, 8, 8, "fn free() {}"),
+            ],
+        );
+    }
+
+    #[test]
+    fn rust_impl_container_is_the_base_type_name() {
+        assert_symbols(
+            "rust",
+            "impl<T> Trait for Store<T> {\n    fn get(&self) {}\n}\nimpl crate::m::Store {\n    fn put(&self) {}\n}\n",
+            &[
+                ("get", Some("Store"), 2, 2, "fn get(&self) {}"),
+                ("put", Some("Store"), 5, 5, "fn put(&self) {}"),
+            ],
+        );
+    }
+
+    #[test]
+    fn empty_split_parts_are_not_names_or_containers() {
+        assert_symbols(
+            "cpp",
+            "void ::glob() {}\n",
+            &[("glob", None, 1, 1, "void ::glob() {}")],
+        );
+        assert_symbols(
+            "json",
+            "{\n  \".w\": 1,\n  \"v.\": 2\n}\n",
+            &[
+                ("w", None, 2, 2, "\".w\": 1"),
+                ("v.", None, 3, 3, "\"v.\": 2"),
+            ],
+        );
+    }
+
+    #[test]
+    fn python_symbols() {
+        assert_symbols(
+            "python",
+            "class Store:\n    @staticmethod\n    def lookup():\n        return 1\n",
+            &[
+                ("Store", None, 1, 4, "class Store:"),
+                ("lookup", Some("Store"), 3, 4, "def lookup():"),
+            ],
+        );
+    }
+
+    #[test]
+    fn go_symbols() {
+        assert_symbols(
+            "go",
+            "package sample\ntype Store[T any] struct{}\nfunc (s *Store[T]) Lookup() {\n}\nfunc Free() {}\n",
+            &[
+                ("Store", None, 2, 2, "Store[T any] struct{}"),
+                (
+                    "Lookup",
+                    Some("Store"),
+                    3,
+                    4,
+                    "func (s *Store[T]) Lookup() {",
+                ),
+                ("Free", None, 5, 5, "func Free() {}"),
+            ],
+        );
+    }
+
+    #[test]
+    fn javascript_symbols() {
+        assert_symbols(
+            "javascript",
+            "export const free = () => 1;\nclass Store {\n    lookup() {\n        const ignore = () => 2;\n    }\n}\n",
+            &[
+                ("free", None, 1, 1, "free = () => 1"),
+                ("Store", None, 2, 6, "class Store {"),
+                ("lookup", Some("Store"), 3, 5, "lookup() {"),
+            ],
+        );
+    }
+
+    #[test]
+    fn typescript_symbols() {
+        assert_symbols(
+            "typescript",
+            "interface Item { id: number }\nabstract class Store {\n    lookup(): Item { return { id: 1 }; }\n}\n",
+            &[
+                ("Item", None, 1, 1, "interface Item { id: number }"),
+                ("Store", None, 2, 4, "abstract class Store {"),
+                (
+                    "lookup",
+                    Some("Store"),
+                    3,
+                    3,
+                    "lookup(): Item { return { id: 1 }; }",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn tsx_symbols() {
+        assert_symbols(
+            "tsx",
+            "function Page() { return <div />; }\nclass Widget {\n    render() { return <Page />; }\n}\n",
+            &[
+                ("Page", None, 1, 1, "function Page() { return <div />; }"),
+                ("Widget", None, 2, 4, "class Widget {"),
+                (
+                    "render",
+                    Some("Widget"),
+                    3,
+                    3,
+                    "render() { return <Page />; }",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn c_symbols() {
+        assert_symbols(
+            "c",
+            "struct Forward;\ntypedef int Count;\nint lookup(void) {\n    struct Local { int value; };\n    return 1;\n}\n",
+            &[
+                ("Count", None, 2, 2, "typedef int Count;"),
+                ("lookup", None, 3, 6, "int lookup(void) {"),
+                ("Local", None, 4, 4, "struct Local { int value; }"),
+            ],
+        );
+    }
+
+    #[test]
+    fn cpp_symbols() {
+        assert_symbols(
+            "cpp",
+            "class Forward;\nnamespace detail {\n    class Store {\n        int lookup() { return 1; }\n    };\n}\nint free() { return 2; }\n",
+            &[
+                ("Store", Some("detail"), 3, 5, "class Store {"),
+                ("lookup", Some("Store"), 4, 4, "int lookup() { return 1; }"),
+                ("free", None, 7, 7, "int free() { return 2; }"),
+            ],
+        );
+    }
+
+    #[test]
+    fn java_symbols() {
+        assert_symbols(
+            "java",
+            "class Store {\n    Store() {}\n    void lookup() {\n    }\n}\n",
+            &[
+                ("Store", None, 1, 5, "class Store {"),
+                ("Store", Some("Store"), 2, 2, "Store() {}"),
+                ("lookup", Some("Store"), 3, 4, "void lookup() {"),
+            ],
+        );
+    }
+
+    #[test]
+    fn bash_symbols() {
+        assert_symbols(
+            "bash",
+            "outer() {\n    inner() { echo ok; }\n    inner\n}\n",
+            &[
+                ("outer", None, 1, 4, "outer() {"),
+                ("inner", None, 2, 2, "inner() { echo ok; }"),
+            ],
+        );
+    }
+
+    #[test]
+    fn nix_symbols() {
+        let source = "{\n  services.foo.enable = true;\n  count = 1;\n}\n";
+        assert_eq!(code_symbols("nix", source).0.len(), 1);
+        assert_symbols(
+            "nix",
+            source,
+            &[
+                (
+                    "enable",
+                    Some("services.foo"),
+                    2,
+                    2,
+                    "services.foo.enable = true;",
+                ),
+                ("count", None, 3, 3, "count = 1;"),
+            ],
+        );
+    }
+
+    #[test]
+    fn toml_symbols() {
+        let source = "[services.foo]\nenable = true\n[other]\ncount = 1\n";
+        assert_eq!(code_symbols("toml", source).0.len(), 1);
+        assert_symbols(
+            "toml",
+            source,
+            &[
+                ("foo", Some("services"), 1, 2, "[services.foo]"),
+                ("other", None, 3, 4, "[other]"),
+            ],
+        );
+    }
+
+    #[test]
+    fn yaml_symbols() {
+        let source = "services.foo.enable: true\ncount: 1\n";
+        assert_eq!(code_symbols("yaml", source).0.len(), 1);
+        assert_symbols(
+            "yaml",
+            source,
+            &[
+                (
+                    "enable",
+                    Some("services.foo"),
+                    1,
+                    1,
+                    "services.foo.enable: true",
+                ),
+                ("count", None, 2, 2, "count: 1"),
+            ],
+        );
+    }
+
+    #[test]
+    fn json_symbols() {
+        let source = "{\n  \"services.foo.enable\": true,\n  \"count\": 1\n}\n";
+        assert_eq!(code_symbols("json", source).0.len(), 1);
+        assert_symbols(
+            "json",
+            source,
+            &[
+                (
+                    "enable",
+                    Some("services.foo"),
+                    2,
+                    2,
+                    "\"services.foo.enable\": true",
+                ),
+                ("count", None, 3, 3, "\"count\": 1"),
+            ],
+        );
+    }
+
+    #[test]
+    fn cpp_out_of_class_definition_splits_qualified_name() {
+        let source = "void Registry::lookup() {}\n";
+        assert_symbols(
+            "cpp",
+            source,
+            &[("lookup", Some("Registry"), 1, 1, source.trim())],
+        );
+        let (chunks, _) = code_symbols("cpp", source);
+        assert_eq!(
+            chunks[0].heading_or_symbol.as_deref(),
+            Some("Registry::lookup")
+        );
+    }
+
+    #[test]
+    fn packed_chunk_keeps_every_symbol() {
+        let (chunks, symbols) = code_symbols("rust", "fn alpha() {}\nfn beta() {}\n");
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].heading_or_symbol.as_deref(), Some("alpha"));
+        assert_eq!(
+            symbols.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["alpha", "beta"]
+        );
+    }
+
+    #[test]
+    fn symbols_are_capped_at_2000_per_file() {
+        let source = "fn sample() {}\n".repeat(2_001);
+        let (chunks, symbols) = code_symbols("rust", &source);
+        assert_eq!(symbols.len(), 2_000);
+        assert_eq!(symbols[1_999].start, 2_000);
+        assert_eq!(chunks.last().unwrap().end, 2_001);
+    }
+
+    #[test]
+    fn symbol_signature_is_capped_at_120_characters() {
+        let source = format!("fn \t{}() {{\n}}\n", "界".repeat(130));
+        let (_, symbols) = code_symbols("rust", &source);
+        assert_eq!(symbols[0].signature, format!("fn {}", "界".repeat(117)));
+    }
+
+    #[test]
+    fn worker_symbol_names_are_capped_at_200_bytes() {
+        let name = "界".repeat(90);
+        let source = format!("mod {name} {{ fn {name}() {{}} }}\n");
+        let (_, mut symbols) = code_symbols("rust", &source);
+        crate::worker::extract::sanitize_symbols(&mut symbols);
+        let expected = "界".repeat(66);
+        assert_eq!(symbols[1].name, expected);
+        assert_eq!(symbols[1].container.as_deref(), Some(expected.as_str()));
     }
 
     #[test]

@@ -45,6 +45,17 @@ pub struct Chunk {
     pub text: String,
 }
 
+/// A named definition in a code file, for exact symbol lookup.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub struct Symbol {
+    pub name: String,
+    pub container: Option<String>,
+    /// 1-based first and last line of the definition node.
+    pub start: usize,
+    pub end: usize,
+    pub signature: String,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "message")]
 pub enum Message {
@@ -77,6 +88,8 @@ pub enum Message {
         r#type: String,
         blake3: String,
         chunks: Vec<Chunk>,
+        #[serde(default)]
+        symbols: Vec<Symbol>,
     },
     Failed {
         relpath: String,

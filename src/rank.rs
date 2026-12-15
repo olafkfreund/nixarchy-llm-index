@@ -35,6 +35,8 @@ pub enum Field {
     Any,
     Title,
     Path,
+    /// Exact definition lookup in the `symbols` table (#23).
+    Symbol,
 }
 
 pub struct Query<'a> {
@@ -54,6 +56,8 @@ pub struct Hit {
     pub src: u8,
     pub file_id: i64,
     pub chunk_id: Option<i64>,
+    /// Set by `field: symbol`: the `symbols` row this hit reports.
+    pub symbol_id: Option<i64>,
     pub abspath: String,
 }
 
@@ -279,6 +283,80 @@ pub fn eligible(mode: StoreMode) -> String {
     )
 }
 
+/// `Type::name`, `Type.name`, `Type#name` or `name`; only the last word counts, so `fn open`
+/// works. Returns (container, name).
+pub fn parse_symbol(text: &str) -> (Option<&str>, &str) {
+    let word = text.split_whitespace().last().unwrap_or("");
+    match ["::", ".", "#"]
+        .iter()
+        .filter_map(|sep| word.rfind(sep).map(|i| (i, sep.len())))
+        .max()
+    {
+        Some((i, n)) => (Some(&word[..i]).filter(|c| !c.is_empty()), &word[i + n..]),
+        None => (None, word),
+    }
+}
+
+/// Exact-case matches first, then shorter paths (a crate's own `src/` before vendored copies).
+fn symbol_list(store: &Store, q: &Query, limit: usize) -> Res<Vec<Hit>> {
+    let (container, name) = parse_symbol(q.text);
+    if name.is_empty() {
+        return Ok(Vec::new());
+    }
+    let folder = norm_folder(q.folder)?;
+    let sql = format!(
+        "SELECT f.id, s.id, f.abspath, s.name = :name, s.start FROM symbols s
+         JOIN files f ON f.id = s.file_id
+         WHERE s.name = :name COLLATE NOCASE
+           AND (:container IS NULL OR s.container = :container COLLATE NOCASE) AND {}
+         ORDER BY s.name = :name DESC, length(f.abspath), f.abspath, s.start LIMIT :limit",
+        eligible(store.mode)
+    );
+    let lim = limit as i64;
+    let mut rows: Vec<(bool, usize, String, i64, Hit)> = Vec::new();
+    let conns = std::iter::once((0, &store.public)).chain(store.private.as_ref().map(|c| (1, c)));
+    for (src, conn) in conns {
+        let params: [(&str, &dyn rusqlite::ToSql); 7] = [
+            (":folder", &folder),
+            (":ty", &q.file_type),
+            (":after", &q.after_ns),
+            (":before", &q.before_ns),
+            (":name", &name),
+            (":container", &container),
+            (":limit", &lim),
+        ];
+        let mut stmt = match conn.prepare(&sql) {
+            Ok(s) => s,
+            // a reader opened before the Writer created the table
+            Err(e) if e.to_string().contains("no such table: symbols") => {
+                return Err(crate::auth::PUBLIC_CHECKING.into());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let found = stmt.query_map(params.as_slice(), |r| {
+            let path: String = r.get(2)?;
+            Ok((
+                !r.get::<_, bool>(3)?,
+                path.chars().count(), // SQLite's length() counts characters
+                path.clone(),
+                r.get::<_, i64>(4)?,
+                Hit {
+                    src,
+                    file_id: r.get(0)?,
+                    chunk_id: None,
+                    symbol_id: Some(r.get(1)?),
+                    abspath: path,
+                },
+            ))
+        })?;
+        for row in found {
+            rows.push(row?);
+        }
+    }
+    rows.sort_by(|a, b| (a.0, a.1, &a.2, a.3).cmp(&(b.0, b.1, &b.2, b.3)));
+    Ok(rows.into_iter().take(limit).map(|r| r.4).collect())
+}
+
 const FIRST_CHUNK: &str = "(SELECT id FROM chunks WHERE file_id = f.id ORDER BY ord LIMIT 1)";
 
 fn run(
@@ -305,6 +383,7 @@ fn run(
             src,
             file_id: r.get(0)?,
             chunk_id: r.get(1)?,
+            symbol_id: None,
             abspath: r.get(2)?,
         };
         Ok((hit, r.get::<_, Option<i64>>(3)?.unwrap_or(0)))
@@ -503,6 +582,7 @@ fn words_list(store: &Store, conn: &Connection, src: u8, q: &Query, pool: usize)
         Field::Any => "",
         Field::Title => "title : ",
         Field::Path => "path : ",
+        Field::Symbol => unreachable!("symbol lookups return before the words leg"),
     };
     let and_m = format!("{col}({and_expr})");
     let or_m = format!("{col}({or_expr})");
@@ -547,6 +627,9 @@ pub fn search_in_snapshot(store: &Store, q: &Query, qvec: Option<&[i8; DIM]>) ->
     store.gate()?;
     norm_folder(q.folder)?;
     let limit = q.limit.clamp(1, 50);
+    if q.field == Field::Symbol {
+        return symbol_list(store, q, limit);
+    }
     let pool = limit.saturating_mul(4);
     let conns: Vec<(u8, &Connection)> = std::iter::once((0, &store.public))
         .chain(store.private.as_ref().map(|c| (1, c)))
@@ -1187,5 +1270,128 @@ mod tests {
             )
             .unwrap();
         assert!(fx.search(PUB, &query, None).is_err());
+    }
+
+    fn add_sym(conn: &Connection, abspath: &str, ty: &str, name: &str, container: Option<&str>) {
+        conn.execute(
+            "INSERT INTO files(root_id, relpath, abspath, title, type, mtime_ns, state)
+             VALUES('h', ?1, ?1, ?1, ?2, 1, 'ok')",
+            [abspath, ty],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO symbols(file_id, name, container, start, end, signature)
+             VALUES(?1, ?2, ?3, 3, 9, 'fn x()')",
+            rusqlite::params![conn.last_insert_rowid(), name, container],
+        )
+        .unwrap();
+    }
+
+    fn sq(text: &str) -> Query<'_> {
+        Query {
+            field: Field::Symbol,
+            limit: 10,
+            ..q(text, SearchMode::Hybrid)
+        }
+    }
+
+    fn paths(hits: &[Hit]) -> Vec<&str> {
+        hits.iter().map(|h| h.abspath.as_str()).collect()
+    }
+
+    #[test]
+    fn parse_symbol_forms() {
+        assert_eq!(parse_symbol("open"), (None, "open"));
+        assert_eq!(parse_symbol("Store::open"), (Some("Store"), "open"));
+        assert_eq!(parse_symbol("Store.open"), (Some("Store"), "open"));
+        assert_eq!(parse_symbol("Store#open"), (Some("Store"), "open"));
+        assert_eq!(parse_symbol("fn open"), (None, "open"));
+        assert_eq!(parse_symbol("a::b.c"), (Some("a::b"), "c"));
+        assert_eq!(parse_symbol("Store::"), (Some("Store"), ""));
+        assert_eq!(parse_symbol("  "), (None, ""));
+    }
+
+    #[test]
+    fn symbol_exact_case_first_then_shorter_path() {
+        let fx = Fx::new("sym-order");
+        add_sym(&fx.w.public, "/home/x/a/long/m.rs", "code", "Open", None);
+        add_sym(&fx.w.public, "/home/x/aaa/c.rs", "code", "open", None);
+        add_sym(&fx.w.public, "/home/x/b.rs", "code", "open", None);
+        add_sym(&fx.w.public, "/home/x/z.rs", "code", "opener", None);
+        let hits = fx.search(PUB, &sq("open"), None).unwrap();
+        assert_eq!(
+            paths(&hits),
+            ["/home/x/b.rs", "/home/x/aaa/c.rs", "/home/x/a/long/m.rs"]
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.symbol_id.is_some() && h.chunk_id.is_none())
+        );
+        assert!(fx.search(PUB, &sq("Store::"), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn symbol_qualified_and_filtered() {
+        let fx = Fx::new("sym-filter");
+        add_sym(&fx.w.public, "/home/x/s.rs", "code", "open", Some("Store"));
+        add_sym(&fx.w.public, "/home/x/o.rs", "code", "open", Some("Other"));
+        add_sym(&fx.w.public, "/home/x/sub/t.txt", "text", "open", None);
+        let p = |text| paths(&fx.search(PUB, &sq(text), None).unwrap()).join(",");
+        assert_eq!(p("Store::open"), "/home/x/s.rs");
+        assert_eq!(p("store.open"), "/home/x/s.rs");
+        assert_eq!(p("fn open"), "/home/x/o.rs,/home/x/s.rs,/home/x/sub/t.txt");
+        let typed = Query {
+            file_type: Some("text"),
+            ..sq("open")
+        };
+        assert_eq!(
+            paths(&fx.search(PUB, &typed, None).unwrap()),
+            ["/home/x/sub/t.txt"]
+        );
+        let folder = Query {
+            folder: Some("/home/x/sub"),
+            ..sq("open")
+        };
+        assert_eq!(
+            paths(&fx.search(PUB, &folder, None).unwrap()),
+            ["/home/x/sub/t.txt"]
+        );
+    }
+
+    #[test]
+    fn symbol_ineligible_rows_never_ranked() {
+        let fx = Fx::new("sym-hidden");
+        add_sym(&fx.w.public, "/home/x/priv/p.rs", "code", "secret_fn", None); // now private
+        add_sym(&fx.w.public, "/home/x/.env", "code", "secret_fn", None); // denied
+        add_sym(&fx.w.public, "/elsewhere/e.rs", "code", "secret_fn", None); // no root
+        assert!(fx.search(PUB, &sq("secret_fn"), None).unwrap().is_empty());
+        add_sym(&fx.w.public, "/home/x/ok.rs", "code", "secret_fn", None);
+        assert_eq!(
+            paths(&fx.search(PUB, &sq("secret_fn"), None).unwrap()),
+            ["/home/x/ok.rs"]
+        );
+    }
+
+    #[test]
+    fn symbol_merges_tiers_by_rank() {
+        let fx = Fx::new("sym-tiers");
+        add_sym(&fx.w.public, "/home/x/long/path/a.rs", "code", "run", None);
+        add_sym(
+            fx.w.private.as_ref().unwrap(),
+            "/home/x/priv/b.rs",
+            "code",
+            "run",
+            None,
+        );
+        let hits = fx.search(StoreMode::Both, &sq("run"), None).unwrap();
+        assert_eq!(
+            paths(&hits),
+            ["/home/x/priv/b.rs", "/home/x/long/path/a.rs"]
+        );
+        assert_eq!(hits[0].src, 1);
+        assert_eq!(
+            paths(&fx.search(PUB, &sq("run"), None).unwrap()),
+            ["/home/x/long/path/a.rs"]
+        );
     }
 }

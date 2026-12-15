@@ -165,7 +165,7 @@ Find passages by words, by meaning, or both.
 | --- | --- | --- | --- |
 | `query` | string, required | | Words (whole tokens, case and accent insensitive, `"quoted phrases"`) or a description. Only the first 2000 characters are used. |
 | `mode` | `hybrid` \| `words` \| `meaning` | `hybrid` | With `field` set to `title` or `path`, `meaning` searches words. |
-| `field` | `any` \| `title` \| `path` | `any` | Which field to match. |
+| `field` | `any` \| `title` \| `path` \| `symbol` | `any` | Which field to match. `symbol` finds where a name is defined (see below). |
 | `folder` | string | none | Absolute folder. Matches whole path components. A trailing `/` is ignored. A relative folder is an error: `folder must be an absolute path`. |
 | `type` | string | none | File type: `pdf`, `docx`, `odt`, `xlsx`, `ods`, `xls`, `csv`, `markdown`, `text`, `html` or `code`. |
 | `after` | integer | none | Only files modified at or after this Unix time (seconds). |
@@ -227,6 +227,47 @@ file is missing or invalid, meaning search uses the SQL scan and writes
 one line to stderr per process.
 
 > meaning search: vector side file unavailable, using SQL scan
+
+#### Symbol lookup (`field: "symbol"`)
+
+`field: "symbol"` answers "where is `X` defined". The query is a name, or a
+name with its container: `Type::name`, `Type.name` or `Type#name` (the
+rightmost separator splits them). Exact-case matches come first, then
+case-insensitive ones; there is no fuzzy matching. Ties rank shorter paths
+first. `mode` is ignored; `folder`, `type`, `after`, `before`, `limit` and
+`detail` apply as usual.
+
+```json
+{ "hits": [ { "lines": [42, 58], "path": "/home/me/src/app/store.rs",
+              "snippet": "pub fn open(dir: &Path) -> Res<Self> {",
+              "symbol": "Store::open", "type": "code" } ] }
+```
+
+`lines` cover the definition; pass them to `get` to read it. `symbol` is
+`container::name` (escaped, at most 200 characters) and `snippet` is the
+first line of the definition, whitespace collapsed (escaped, at most 120
+characters). With `detail: true`, `passage` holds the indexed text over those
+lines.
+
+| Language | Definitions |
+| --- | --- |
+| Rust | functions, structs, enums, unions, traits, type aliases, consts, statics, macros, modules; methods inside `impl` and `trait` |
+| Python | functions, classes, methods |
+| Go | functions, methods (container: the receiver type), types |
+| JavaScript | functions, classes, methods, top-level `const f = () => …` |
+| TypeScript, TSX | as JavaScript, plus abstract classes, interfaces, type aliases, enums |
+| C | functions, structs, unions, enums, typedefs |
+| C++ | as C, plus classes; a namespace is a container only (`ns::f`), and `A::b` names split into container and name |
+| Java | classes, interfaces, enums, records, methods, constructors |
+| Bash | functions |
+| Nix, TOML, YAML, JSON | keys that define a value; dotted keys split at the last `.` |
+| CSS | none |
+
+Up to 2,000 symbols are kept per file. An index built by an older version has
+no symbols: the first start of this version re-extracts each code file once,
+in the background, and symbol lookups fill in as it goes. Until the indexer
+has migrated the database, a symbol search returns the
+`index configuration is being checked` error.
 
 ### `get`
 
